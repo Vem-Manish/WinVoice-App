@@ -60,7 +60,14 @@ APP_HOST = "127.0.0.1"
 APP_PORT = 8000
 
 # ── Files ──────────────────────────────────────────────────────────────
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+import sys as _sys_mod
+if getattr(_sys_mod, "frozen", False) and hasattr(_sys_mod, "_MEIPASS"):
+    BUNDLE_DIR = _sys_mod._MEIPASS
+    BASE_DIR = os.path.dirname(_sys_mod.executable)
+else:
+    BUNDLE_DIR = os.path.dirname(os.path.abspath(__file__))
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 SESSION_FILE = os.path.join(BASE_DIR, "session.json")
 from tools import session_lock as _session_lock
 SPOTIFY_CACHE = os.path.join(BASE_DIR, ".spotify_token")
@@ -198,15 +205,22 @@ except Exception as e:
     print(f"[DB] Database initialization deferred (may retry on first request): {e}")
 
 # Mount static files only if directory exists
-_static_dir = os.path.join(BASE_DIR, "static")
+_static_dir = os.path.join(BUNDLE_DIR, "static")
+if not os.path.isdir(_static_dir):
+    _static_dir = os.path.join(BASE_DIR, "static")
 if os.path.isdir(_static_dir):
     app.mount("/static", StaticFiles(directory=_static_dir), name="static")
 
-_assets_dir = os.path.join(BASE_DIR, "assets")
+_assets_dir = os.path.join(BUNDLE_DIR, "assets")
+if not os.path.isdir(_assets_dir):
+    _assets_dir = os.path.join(BASE_DIR, "assets")
 if os.path.isdir(_assets_dir):
     app.mount("/assets", StaticFiles(directory=_assets_dir), name="assets")
 
-templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
+_templates_dir = os.path.join(BUNDLE_DIR, "templates")
+if not os.path.isdir(_templates_dir):
+    _templates_dir = os.path.join(BASE_DIR, "templates")
+templates = Jinja2Templates(directory=_templates_dir)
 
 
 def get_db():

@@ -224,6 +224,7 @@ function startBackend() {
   if (app.isPackaged) {
     pyExe = path.join(process.resourcesPath, 'winvoice_server.exe');
     args = [];
+    cwd = process.resourcesPath;
     console.log('[Boot] Using packaged backend:', pyExe);
   } else {
     const venvPy = path.join(__dirname, '.venv', 'Scripts', 'python.exe');

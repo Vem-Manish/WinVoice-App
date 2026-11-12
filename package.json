@@ -20,6 +20,19 @@
   "build": {
     "appId": "com.winvoice.app",
     "productName": "WinVoice",
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "static/**/*",
+      "assets/**/*",
+      "!**/*.gguf",
+      "!**/*.db",
+      "!**/*.spec",
+      "!dist/**/*",
+      "!build/**/*",
+      "!*.py"
+    ],
     "win": {
       "target": "nsis",
       "icon": "assets/logo.ico"
@@ -32,12 +45,11 @@
       "shortcutName": "WinVoice"
     },
     "extraResources": [
-      "dist/winvoice_server.exe",
-      "llama-3.2-3b_custom.gguf",
-      "Modelfile",
-      "hey_win_voice.onnx",
-      "hey_win_voice.tflite",
-      "OllamaSetup.exe"
+      {
+        "from": "dist/winvoice_server.exe",
+        "to": "winvoice_server.exe"
+      },
+      "hey_win_voice.onnx"
     ]
   }
 }
