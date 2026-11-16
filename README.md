@@ -123,7 +123,19 @@ flowchart TD
 
 ## 📦 Installation & Getting Started
 
-### 1. Prerequisites
+### Option A: Standalone Desktop Installer (Recommended)
+1. Download `WinVoice Setup 1.0.0.exe` from the [Releases](https://github.com/Vem-Manish/WinVoice-App/releases) tab.
+2. Run the installer wizard and launch **WinVoice** from your Desktop or Start Menu.
+3. Ensure **[Ollama](https://ollama.ai)** is running for Tier-2 local reasoning:
+   ```powershell
+   ollama pull qwen2.5:7b
+   ```
+
+---
+
+### Option B: Run from Source (Developers)
+
+#### 1. Prerequisites
 * **Windows 10 / 11 (64-bit)**
 * **Python 3.10 or 3.11** installed and added to PATH
 * **[Ollama](https://ollama.ai)** installed and running locally with the Qwen model:
@@ -131,27 +143,27 @@ flowchart TD
   ollama pull qwen2.5:7b
   ```
 
-### 2. Clone the Repository
+#### 2. Clone the Repository
 ```powershell
 git clone https://github.com/Vem-Manish/WinVoice-App.git
 cd WinVoice-App
 ```
 
-### 3. Create a Virtual Environment & Install Dependencies
+#### 3. Create a Virtual Environment & Install Dependencies
 ```powershell
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 4. Configure Environment Variables
+#### 4. Configure Environment Variables
 Copy `.env.example` to `.env` and fill in your API credentials:
 ```powershell
 cp .env.example .env
 ```
 *(Fill in your Google OAuth Client ID/Secret, Spotify API keys, and optional Supabase URL).*
 
-### 5. Launch WinVoice
+#### 5. Launch WinVoice
 You can launch either the FastAPI background server or the native desktop shell wrapper:
 
 * **Desktop Shell (Recommended):**
@@ -164,6 +176,14 @@ You can launch either the FastAPI background server or the native desktop shell 
   python main.py
   ```
   Open your browser and navigate to `http://127.0.0.1:8000`.
+
+#### 6. Building the Desktop Installer (.exe)
+To compile a standalone binary and generate the NSIS installer:
+```powershell
+pyinstaller WinVoice_Server.spec --clean -y
+npm run build
+```
+The output setup wizard will be created in `dist/WinVoice Setup 1.0.0.exe`.
 
 ---
 
