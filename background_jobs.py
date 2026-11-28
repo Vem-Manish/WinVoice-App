@@ -9,7 +9,8 @@ _started = False
 
 
 def _load_google_session():
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "session.json")
+    from app_paths import DATA_DIR
+    path = os.path.join(DATA_DIR, "session.json")
     if not os.path.exists(path):
         return None
     import json

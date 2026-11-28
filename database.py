@@ -8,9 +8,9 @@ except ImportError:
 from sqlalchemy.orm import sessionmaker, relationship
 from passlib.context import CryptContext
 import bcrypt
-from dotenv import load_dotenv
+from app_paths import DATA_DIR, load_app_env
 
-load_dotenv()
+load_app_env()
 
 # --- FIX FOR BCRYPT VERSION ERROR ---
 if not hasattr(bcrypt, "__about__"):
@@ -19,7 +19,7 @@ if not hasattr(bcrypt, "__about__"):
 # --- CONNECT TO CLOUD DATABASE WITH SQLITE FALLBACK ---
 DATABASE_URL = os.getenv("DATABASE_URL")
 
-_LOCAL_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "winvoice.db")
+_LOCAL_DB = os.path.join(DATA_DIR, "winvoice.db")
 _SQLITE_URL = f"sqlite:///{_LOCAL_DB}"
 
 def _try_cloud(url: str):

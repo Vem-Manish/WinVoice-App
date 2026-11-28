@@ -2,8 +2,9 @@
 
 import sqlite3
 from pathlib import Path
+from app_paths import DATA_PATH
 
-DB_PATH = Path(__file__).parent / "winvoice.db"
+DB_PATH = DATA_PATH / "winvoice.db"
 
 
 # -------------------------

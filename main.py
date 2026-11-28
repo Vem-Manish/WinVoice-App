@@ -22,12 +22,11 @@ import threading
 import base64
 import urllib.parse
 import requests
-from dotenv import load_dotenv
 from pydantic import BaseModel
 import asyncio
 import traceback
-
-load_dotenv()
+from app_paths import BUNDLE_DIR, DATA_DIR as BASE_DIR, load_app_env
+load_app_env()
 
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
@@ -60,14 +59,6 @@ APP_HOST = "127.0.0.1"
 APP_PORT = 8000
 
 # ── Files ──────────────────────────────────────────────────────────────
-import sys as _sys_mod
-if getattr(_sys_mod, "frozen", False) and hasattr(_sys_mod, "_MEIPASS"):
-    BUNDLE_DIR = _sys_mod._MEIPASS
-    BASE_DIR = os.path.dirname(_sys_mod.executable)
-else:
-    BUNDLE_DIR = os.path.dirname(os.path.abspath(__file__))
-    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
 SESSION_FILE = os.path.join(BASE_DIR, "session.json")
 from tools import session_lock as _session_lock
 SPOTIFY_CACHE = os.path.join(BASE_DIR, ".spotify_token")

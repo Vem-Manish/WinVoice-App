@@ -10,9 +10,9 @@ import json
 import datetime
 import mimetypes
 from email.message import EmailMessage
-from dotenv import load_dotenv
+from app_paths import DATA_DIR, load_app_env
 
-load_dotenv()
+load_app_env()
 
 # ── Google API base URLs ──────────────────────────────────────────────
 GMAIL_SEND_URL      = "https://www.googleapis.com/gmail/v1/users/me/messages/send"
@@ -28,11 +28,11 @@ DRIVE_URL           = "https://www.googleapis.com/drive/v3/files"
 SHEETS_URL          = "https://sheets.googleapis.com/v4/spreadsheets"
 
 # ── Local cache file ──────────────────────────────────────────────────
-CONTACTS_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "contacts_sheet_cache.json")
+CONTACTS_CACHE_FILE = os.path.join(DATA_DIR, "contacts_sheet_cache.json")
 CONTACTS_SHEET_NAME = "Contacts"
 
 # ── Session file (absolute path so it works regardless of cwd) ─────────
-_SESSION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "session.json")
+_SESSION_FILE = os.path.join(DATA_DIR, "session.json")
 
 
 # ═══════════════════════════════════════════════════════════════════════

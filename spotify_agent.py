@@ -109,7 +109,9 @@ User: add blinding lights to queue and play my playlist with shuffle off
 
 
 # Path where main.py saves the token after the user connects via homepage
-SPOTIFY_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".spotify_token")
+from app_paths import DATA_DIR, load_app_env
+load_app_env()
+SPOTIFY_CACHE = os.path.join(DATA_DIR, ".spotify_token")
 
 
 def _fix_wrapper(plan: dict) -> dict:

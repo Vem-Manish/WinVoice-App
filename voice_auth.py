@@ -17,14 +17,10 @@ os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 os.environ["HF_HUB_DISABLE_SYMLINKS"] = "1"
 
 # ── Paths ──────────────────────────────────────────────────────────────
-import sys as _sys_mod
-BASE_DIR   = Path(__file__).parent
-MODEL_FILE = BASE_DIR / "hey_win_voice.onnx"
+from app_paths import BUNDLE_PATH, DATA_PATH as BASE_DIR
+MODEL_FILE = BUNDLE_PATH / "hey_win_voice.onnx"
 if not MODEL_FILE.exists():
-    for _p in [Path(getattr(_sys_mod, '_MEIPASS', '')), Path(_sys_mod.executable).parent, Path.cwd()]:
-        if (_p / "hey_win_voice.onnx").exists():
-            MODEL_FILE = _p / "hey_win_voice.onnx"
-            break
+    MODEL_FILE = BASE_DIR / "hey_win_voice.onnx"
 PROFILE_FILE = BASE_DIR / ".voice_profile.npy"
 
 # ── Config ─────────────────────────────────────────────────────────────

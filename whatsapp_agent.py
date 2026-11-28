@@ -27,7 +27,7 @@ import re
 from ai_backend import _call_ollama_chat
 
 # ── Paths ─────────────────────────────────────────────────────────────
-_BASE             = os.path.dirname(os.path.abspath(__file__))
+from app_paths import DATA_DIR as _BASE
 WW_SESSION_FILE   = os.path.join(_BASE, ".ww_session")
 WW_CALIBRATE_FILE = os.path.join(_BASE, ".ww_calibration.json")
 

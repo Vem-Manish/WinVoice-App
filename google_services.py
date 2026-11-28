@@ -4,15 +4,17 @@ from dotenv import load_dotenv
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
+from app_paths import DATA_DIR, load_app_env
 
-load_dotenv()
+load_app_env()
 
 
 def get_session():
     """Loads the user session. Ensures login has happened."""
-    if not os.path.exists("session.json"):
+    session_path = os.path.join(DATA_DIR, "session.json")
+    if not os.path.exists(session_path):
         raise FileNotFoundError("Please login via the WinVoice GUI first.")
-    with open("session.json", "r") as f:
+    with open(session_path, "r") as f:
         return json.load(f)
 
 

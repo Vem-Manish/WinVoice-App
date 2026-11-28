@@ -2,9 +2,9 @@ import json
 import ast
 import requests
 import os
-from dotenv import load_dotenv
+from app_paths import load_app_env
 
-load_dotenv()
+load_app_env()
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 OLLAMA_MODEL    = os.getenv("OLLAMA_MODEL",    "qwen2.5:7b")
 

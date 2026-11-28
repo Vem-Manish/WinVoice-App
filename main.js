@@ -7,6 +7,20 @@ const path  = require('path');
 const http  = require('http');
 const fs    = require('fs');
 const os    = require('os');
+const setupManager = require('./setup_manager');
+
+// Prevent duplicate WinVoice instances fighting over port 8000
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) {
+      if (!win.isVisible()) setPopupMode();
+      else win.focus();
+    }
+  });
+}
 
 // ── Transparency flags — MUST come before any GPU/rendering flags ───────────
 // These ensure Electron/Chromium properly composites the window with real alpha
@@ -35,7 +49,7 @@ const EXTERNAL_DOMAINS = [
   'calendar.google.com',
 ];
 
-let win, tray, backendProcess, ollamaProcess;
+let win, tray, backendProcess;
 let isPopup  = true;
 let winReady = false;
 let isQuitting = false;
@@ -47,6 +61,8 @@ const FULL_W  = 1280, FULL_H  = 820;
 // 0. Tray icon — auto-generate if missing
 // ─────────────────────────────────────────────────────────────────────────────
 function ensureIcon() {
+  const icoAsset = path.join(__dirname, 'assets', 'logo.ico');
+  if (fs.existsSync(icoAsset)) return icoAsset;
   const iconPath = path.join(__dirname, 'static', 'favicon.ico');
   if (fs.existsSync(iconPath)) return iconPath;
 
@@ -128,99 +144,27 @@ async function killPortIfBusy(port) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 2. Ensure Ollama is running (mirrors app_shell.py ensure_ollama_running)
+// 2. Start Python (FastAPI) backend (Ollama handled by setup_manager.js)
 // ─────────────────────────────────────────────────────────────────────────────
-function isOllamaUp() {
-  try {
-    // Read the HTTP status code from curl output — fix CRASH-2 (was ignoring output)
-    const out = execSync(
-      'curl -s -o NUL -w "%{http_code}" http://127.0.0.1:11434/api/tags',
-      { timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }
-    ).toString().trim();
-    return out === '200';
-  } catch (_) { return false; }
+function _checkBackendUp() {
+  return new Promise((resolve) => {
+    const req = http.get(
+      { host: APP_HOST, port: APP_PORT, path: '/notifications', timeout: 1500 },
+      (res) => { res.resume(); resolve(res.statusCode === 200); }
+    );
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+    req.on('error', () => resolve(false));
+  });
 }
 
-function findOllama() {
-  // Check common install paths on Windows
-  const candidates = [
-    'ollama',  // in PATH
-    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Ollama', 'ollama.exe'),
-    path.join('C:\\', 'Program Files', 'Ollama', 'ollama.exe'),
-    path.join(process.env.USERPROFILE || '', 'AppData', 'Local', 'Programs', 'Ollama', 'ollama.exe'),
-  ];
-  for (const c of candidates) {
-    try {
-      execSync(`"${c}" --version`, { timeout: 2000, stdio: 'ignore' });
-      return c;
-    } catch (_) {}
-  }
-  return null;
-}
-
-// Fix STARTUP-1: ensureOllama is now async — no more spin-loop sleeps
-async function ensureOllama() {
-  if (isOllamaUp()) {
-    console.log('[Ollama] Already running');
-    return true;
-  }
-  let ollamaExe = findOllama();
-  if (!ollamaExe) {
-    if (app.isPackaged) {
-      console.log('[Ollama] Not found, attempting silent installation...');
-      try {
-        const setupPath = path.join(process.resourcesPath, 'OllamaSetup.exe');
-        if (fs.existsSync(setupPath)) {
-          execSync(`"${setupPath}" /S`, { stdio: 'ignore' });
-          console.log('[Ollama] Installation complete.');
-          ollamaExe = findOllama();
-        } else {
-          console.warn('[Ollama] Installer not found at', setupPath);
-        }
-      } catch (err) {
-        console.error('[Ollama] Installation failed:', err.message);
-      }
-    }
-    
-    if (!ollamaExe) {
-      console.warn('[Ollama] Not found in PATH or common locations — skipping auto-start');
-      return false;
-    }
-  }
-  console.log('[Ollama] Starting ollama serve…');
-  try {
-    if (process.platform === 'win32') {
-      // Detached so it survives if Electron dies
-      ollamaProcess = spawn(ollamaExe, ['serve'], {
-        detached: true,
-        stdio:    'ignore',
-        windowsHide: true,
-      });
-      ollamaProcess.unref();
-    } else {
-      ollamaProcess = spawn(ollamaExe, ['serve'], { stdio: 'ignore' });
-    }
-    // Wait up to 12 seconds for Ollama to become reachable (async — no spin loops)
-    const deadline = Date.now() + 12000;
-    while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, 400));
-      if (isOllamaUp()) { console.log('[Ollama] Ready'); return true; }
-    }
-    console.warn('[Ollama] Did not respond within 12s');
-  } catch (e) {
-    console.warn('[Ollama] Failed to start:', e.message);
-  }
-  return false;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// 3. Start Python (FastAPI) backend
-// ─────────────────────────────────────────────────────────────────────────────
 function startBackend() {
+  if (backendProcess && !backendProcess.killed && backendProcess.exitCode === null) {
+    return backendProcess;
+  }
   let pyExe = 'python';
   let args = ['main.py'];
   let cwd = __dirname;
-  
+
   if (app.isPackaged) {
     pyExe = path.join(process.resourcesPath, 'winvoice_server.exe');
     args = [];
@@ -238,16 +182,40 @@ function startBackend() {
 
   backendProcess = spawn(pyExe, args, {
     cwd: cwd,
+    windowsHide: true,
     env: {
       ...process.env,
       PYTHONIOENCODING: 'utf-8',
       PYTHONUTF8: '1',
+      PYTHONUNBUFFERED: '1',
     },
   });
 
+  backendProcess._lastErr = '';
   backendProcess.stdout.on('data', d => process.stdout.write(`[FastAPI] ${d}`));
-  backendProcess.stderr.on('data', d => process.stderr.write(`[FastAPI ERR] ${d}`));
+  backendProcess.stderr.on('data', d => {
+    const s = d.toString();
+    process.stderr.write(`[FastAPI ERR] ${s}`);
+    backendProcess._lastErr = (backendProcess._lastErr + s).slice(-1500);
+  });
   backendProcess.on('exit', code => console.log(`[FastAPI] exited with code ${code}`));
+  return backendProcess;
+}
+
+async function startBackendAndWait(timeoutMs = 45000) {
+  const proc = startBackend();
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (proc.exitCode !== null && proc.exitCode !== 0) {
+      const tail = (proc._lastErr || '').trim().split(/\r?\n/).slice(-3).join(' | ');
+      throw new Error(`WinVoice backend failed to start (code ${proc.exitCode})${tail ? ': ' + tail : ''}`);
+    }
+    if (await _checkBackendUp()) {
+      return true;
+    }
+    await new Promise(r => setTimeout(r, 400));
+  }
+  throw new Error('WinVoice backend timed out starting on port 8000.');
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -303,11 +271,11 @@ function createWindow() {
     return { action: 'allow' };
   });
 
-  // Retry loading until backend is up — BUG-08: capped at 30 attempts
+  // Retry loading until backend is up — capped at 75 attempts (~45s)
   function loadWithRetry(attempts = 0) {
     win.loadURL(APP_URL).catch(() => {
-      if (attempts >= 30) {
-        win.loadURL(`data:text/html,<h2>WinVoice could not connect to the backend. Please restart the app.</h2>`);
+      if (attempts >= 75) {
+        win.loadURL(`data:text/html,<body style="background:#0d0d12;color:#f4f4f6;font-family:Segoe UI,sans-serif;padding:24px;"><h2>WinVoice could not connect to the backend.</h2><p>Please restart the app or check port 8000.</p></body>`);
         return;
       }
       setTimeout(() => loadWithRetry(attempts + 1), 600);
@@ -573,14 +541,26 @@ app.whenReady().then(async () => {
   console.log('[Boot] Checking port 8000…');
   await killPortIfBusy(APP_PORT);
 
-  // ── Step 2: Ensure Ollama is running ────────────────────────────────
-  console.log('[Boot] Checking Ollama…');
-  await ensureOllama();
+  // ── Step 2: Ensure Ollama & qwen2.5:7b + backend (show Setup UI if first run) ──
+  console.log('[Boot] Running startup readiness check…');
+  const check = await setupManager.quickCheckReady();
+  if (check.ready) {
+    console.log('[Boot] Ollama & required model already ready.');
+    startBackend();
+  } else {
+    console.log('[Boot] First-time setup required — opening Setup Wizard…');
+    const setupRes = await setupManager.runSetupWizard({
+      app,
+      iconPath: ensureIcon(),
+      startBackendAndWait,
+    });
+    if (!setupRes || setupRes.cancelled) {
+      quitAll();
+      return;
+    }
+  }
 
-  // ── Step 3: Start Python backend ────────────────────────────────────
-  startBackend();
-
-  // ── Step 4: Create UI ───────────────────────────────────────────────
+  // ── Step 3: Create UI ───────────────────────────────────────────────
   createWindow();
   createTray();
   registerIPC();

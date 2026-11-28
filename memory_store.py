@@ -35,8 +35,8 @@ def init_memory():
             # Silence chromadb telemetry/logs
             logging.getLogger("chromadb").setLevel(logging.ERROR)
 
-            base_dir = os.path.dirname(os.path.abspath(__file__))
-            db_path = os.path.join(base_dir, ".chroma_db")
+            from app_paths import DATA_DIR
+            db_path = os.path.join(DATA_DIR, ".chroma_db")
 
             _client = chromadb.PersistentClient(path=db_path)
             _collection = _client.get_or_create_collection(name="winvoice_memory")

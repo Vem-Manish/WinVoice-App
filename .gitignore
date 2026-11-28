@@ -73,7 +73,6 @@ templates/*.bak
 build/
 dist/
 node_modules/
-WinVoice_Server.spec
 
 # ==============================================================================
 # SCRATCH, TEST & LEGACY FILES

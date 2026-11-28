@@ -6,7 +6,7 @@ import time
 from datetime import datetime
 
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+from app_paths import DATA_DIR as BASE_DIR
 DB_PATH = os.path.join(BASE_DIR, "winvoice_state.db")
 _LOCK = threading.RLock()
 

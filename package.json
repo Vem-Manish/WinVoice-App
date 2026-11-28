@@ -23,6 +23,9 @@
     "files": [
       "main.js",
       "preload.js",
+      "setup_manager.js",
+      "setup_preload.js",
+      "setup.html",
       "package.json",
       "static/**/*",
       "assets/**/*",

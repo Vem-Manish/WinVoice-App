@@ -7,9 +7,9 @@ import webbrowser
 import urllib.parse
 import requests
 from ai_backend import _call_ollama_chat
-from dotenv import load_dotenv
+from app_paths import load_app_env
 
-load_dotenv()
+load_app_env()
 
 MAPS_SYSTEM_PROMPT = """You are an intelligent Google Maps assistant. Parse ANY navigation/location request and output ONLY valid JSON.
 
