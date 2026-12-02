@@ -332,7 +332,7 @@ class FilesAgent:
         try:
             pattern = f"*{re.sub(r'[^a-zA-Z0-9]', '*', raw_no_ext)}*"
             cmd = f'powershell -NoProfile -Command "Get-ChildItem -Path \'$HOME\\Downloads\', \'$HOME\\Documents\', \'$HOME\\Desktop\' -Filter \'{pattern}\' -File -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName -First 1"'
-            out = subprocess.check_output(cmd, shell=True, timeout=3).decode("utf-8", errors="ignore").strip()
+            out = subprocess.check_output(cmd, shell=True, timeout=3, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).decode("utf-8", errors="ignore").strip()
             if out and os.path.isfile(out):
                 return self._build_result(out)
         except Exception:

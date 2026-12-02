@@ -108,7 +108,7 @@ make(sys.argv[1])
   ];
   for (const py of pythons) {
     try {
-      execSync(`"${py}" "${tmpPy}" "${iconPath}"`, { timeout: 8000, stdio: 'ignore' });
+      execSync(`"${py}" "${tmpPy}" "${iconPath}"`, { timeout: 8000, stdio: 'ignore', windowsHide: true });
       if (fs.existsSync(iconPath)) { console.log('[Icon] Created:', iconPath); return iconPath; }
     } catch (_) {}
   }
@@ -125,7 +125,7 @@ async function killPortIfBusy(port) {
     // netstat -ano gives us PID of whatever is using the port
     const out = execSync(
       `netstat -ano | findstr ":${port} " | findstr "LISTENING"`,
-      { timeout: 4000, stdio: ['pipe', 'pipe', 'ignore'] }
+      { timeout: 4000, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }
     ).toString().trim();
 
     const lines = out.split('\n').filter(Boolean);
@@ -134,7 +134,7 @@ async function killPortIfBusy(port) {
       const pid = parts[parts.length - 1];
       if (pid && /^\d+$/.test(pid) && parseInt(pid) > 4) {
         console.log(`[Boot] Killing stale process on port ${port} (PID ${pid})`);
-        try { execSync(`taskkill /PID ${pid} /F`, { stdio: 'ignore' }); } catch (_) {}
+        try { execSync(`taskkill /PID ${pid} /F`, { stdio: 'ignore', windowsHide: true }); } catch (_) {}
       }
     }
     await new Promise(resolve => setTimeout(resolve, 600));
@@ -183,6 +183,7 @@ function startBackend() {
   backendProcess = spawn(pyExe, args, {
     cwd: cwd,
     windowsHide: true,
+    shell: false,
     env: {
       ...process.env,
       PYTHONIOENCODING: 'utf-8',
@@ -287,7 +288,9 @@ function createWindow() {
     winReady = true;
     // Re-assert transparency after page load — Windows DWM sometimes needs this
     try { win.setBackgroundColor('#00000000'); } catch (_) {}
-    win.show();
+    if (!process.argv.includes('--hidden')) {
+      win.show();
+    }
     setTimeout(() => { if (win) win.webContents.send('mode:change', 'popup'); }, 200);
   });
 
@@ -523,7 +526,7 @@ function quitAll() {
   try { http.get(`http://${APP_HOST}:${APP_PORT}/shutdown`, () => {}).on('error', () => {}); } catch (_) {}
   if (backendProcess && backendProcess.pid) {
     if (process.platform === 'win32') {
-      exec(`taskkill /pid ${backendProcess.pid} /t /f`, () => {});
+      exec(`taskkill /pid ${backendProcess.pid} /t /f`, { windowsHide: true }, () => {});
     } else {
       try { backendProcess.kill(); } catch (_) {}
     }

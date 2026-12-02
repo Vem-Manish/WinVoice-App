@@ -3,242 +3,407 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>WinVoice Setup</title>
+<title>WinVoice — Setup</title>
 <style>
   :root {
-    --bg: #0d0d12;
-    --card: rgba(20, 21, 29, 0.94);
-    --border: rgba(255, 255, 255, 0.09);
-    --accent: #f2aa5c;
-    --accent-dim: rgba(242, 170, 92, 0.16);
-    --text: #f4f4f6;
-    --muted: #9898a6;
-    --ok: #34d399;
-    --err: #f87171;
+    --bg: #08090d;
+    --bg-2: #0e1018;
+    --bg-3: #141720;
+    --bdr: rgba(255, 255, 255, 0.08);
+    --bdr-sub: rgba(255, 255, 255, 0.05);
+    --ac: #f59e0b;
+    --ac-strong: #ff6b00;
+    --ac-soft: rgba(245, 158, 11, 0.11);
+    --t: #f0f2f6;
+    --tm: #8b95a8;
+    --td: #525d73;
+    --rd: #ef4444;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: 100%; height: 100%;
     background: transparent;
-    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-    color: var(--text);
+    font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: var(--t);
     overflow: hidden;
     user-select: none;
   }
+
   .shell {
     width: 100%; height: 100%;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 20px;
+    background:
+      radial-gradient(ellipse at 50% 0%, rgba(245, 158, 11, 0.07) 0%, transparent 58%),
+      linear-gradient(180deg, #0a0c12 0%, #050608 100%);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 14px;
     display: flex;
     flex-direction: column;
-    padding: 22px 24px 20px;
-    position: relative;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
   }
-  .header {
+
+  /* ── Titlebar matching homepage.html ── */
+  .titlebar {
+    height: 46px;
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    padding: 0 14px 0 16px;
+    background: rgba(10, 12, 18, 0.96);
+    border-bottom: 1px solid var(--bdr);
     -webkit-app-region: drag;
-    margin-bottom: 18px;
   }
-  .brand {
+  .tb-brand {
     display: flex;
     align-items: center;
-    gap: 11px;
+    gap: 10px;
   }
-  .orb {
-    width: 34px; height: 34px;
-    border-radius: 10px;
-    background: linear-gradient(135deg, #f2aa5c 0%, #d97736 100%);
-    display: flex; align-items: center; justify-content: center;
-    font-weight: 800; color: #0d0d12; font-size: 15px;
-    box-shadow: 0 0 18px rgba(242, 170, 92, 0.35);
+  .tb-logo-wrap {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    overflow: hidden;
+    flex-shrink: 0;
+    box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #08090d;
   }
-  .title-wrap h1 { font-size: 16px; font-weight: 650; letter-spacing: -0.2px; }
-  .title-wrap p  { font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .close-btn {
+  .tb-logo {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scale(1.06);
+  }
+  .tb-name {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--t);
+    letter-spacing: 0.1px;
+  }
+  .tb-tag {
+    font-family: 'JetBrains Mono', 'Consolas', monospace;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.7px;
+    color: var(--ac);
+    background: var(--ac-soft);
+    border: 1px solid rgba(245, 158, 11, 0.22);
+    padding: 2px 7px;
+    border-radius: 4px;
+    text-transform: uppercase;
+  }
+  .tb-close {
     -webkit-app-region: no-drag;
-    width: 28px; height: 28px; border-radius: 8px;
-    border: 1px solid transparent;
-    background: rgba(255,255,255,0.05);
-    color: var(--muted); font-size: 16px;
-    cursor: pointer; transition: 0.15s;
+    width: 28px; height: 28px;
+    border-radius: 6px;
+    border: 1px solid var(--bdr);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--tm);
+    font-size: 15px;
+    line-height: 1;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
   }
-  .close-btn:hover { background: rgba(248,113,113,0.18); color: #fca5a5; }
+  .tb-close:hover {
+    background: var(--rd);
+    border-color: var(--rd);
+    color: #fff;
+  }
 
-  .steps {
+  /* ── Main Content ── */
+  .body {
+    flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    margin-bottom: 18px;
+    padding: 18px 20px 18px;
+    min-height: 0;
+  }
+
+  .intro {
+    margin-bottom: 14px;
+  }
+  .intro h1 {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--t);
+    letter-spacing: -0.2px;
+  }
+  .intro p {
+    font-size: 12px;
+    color: var(--tm);
+    margin-top: 3px;
+  }
+
+  /* ── Unified Checklist Panel ── */
+  .checklist {
+    background: var(--bg-2);
+    border: 1px solid var(--bdr);
+    border-radius: 10px;
+    overflow: hidden;
   }
   .step {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 10px 12px;
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.025);
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    transition: border-color 0.2s, background 0.2s;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--bdr-sub);
+    border-left: 2px solid transparent;
+    transition: background 0.18s ease, border-color 0.18s ease;
+  }
+  .step:last-child {
+    border-bottom: none;
   }
   .step.active {
-    background: var(--accent-dim);
-    border-color: rgba(242, 170, 92, 0.45);
-  }
-  .step.done {
-    border-color: rgba(52, 211, 153, 0.28);
+    background: var(--bg-3);
+    border-left-color: var(--ac);
   }
   .step.error {
-    background: rgba(248, 113, 113, 0.1);
-    border-color: rgba(248, 113, 113, 0.4);
+    background: rgba(239, 68, 68, 0.07);
+    border-left-color: var(--rd);
   }
-  .dot {
-    width: 22px; height: 22px; border-radius: 50%;
-    display: flex; align-items: center; justify-content: center;
-    font-size: 12px; font-weight: 700; flex-shrink: 0;
-    background: rgba(255,255,255,0.06); color: var(--muted);
-  }
-  .step.active .dot { background: var(--accent); color: #0d0d12; animation: pulse 1.2s infinite; }
-  .step.done .dot   { background: var(--ok); color: #052e16; }
-  .step.error .dot  { background: var(--err); color: #450a0a; }
-  @keyframes pulse {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(242, 170, 92, 0.55); }
-    50%      { box-shadow: 0 0 0 6px rgba(242, 170, 92, 0); }
-  }
-  .step-info { flex: 1; min-width: 0; }
-  .step-label { font-size: 13px; font-weight: 600; }
-  .step-sub   { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  .progress-box { margin-top: auto; }
-  .progress-meta {
-    display: flex; justify-content: space-between; align-items: baseline;
-    font-size: 12px; margin-bottom: 8px;
+  .indicator {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    font-family: 'JetBrains Mono', 'Consolas', monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--td);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.02);
   }
-  #statusText { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 78%; }
-  #pctText    { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .step.active .indicator {
+    border: 2px solid rgba(245, 158, 11, 0.22);
+    border-top-color: var(--ac);
+    background: transparent;
+    color: transparent;
+    animation: spin 0.85s linear infinite;
+  }
+  .step.done .indicator {
+    border-color: rgba(245, 158, 11, 0.35);
+    background: var(--ac-soft);
+    color: var(--ac);
+    font-family: 'Segoe UI', sans-serif;
+    font-size: 11px;
+  }
+  .step.error .indicator {
+    border-color: rgba(239, 68, 68, 0.45);
+    background: rgba(239, 68, 68, 0.14);
+    color: var(--rd);
+  }
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+
+  .step-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .step-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--tm);
+    line-height: 1.25;
+  }
+  .step.active .step-title { color: var(--t); }
+  .step.done .step-title   { color: #d1d5db; }
+  .step.error .step-title  { color: #fca5a5; }
+
+  .step-sub {
+    font-size: 11.5px;
+    color: var(--td);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .step.active .step-sub { color: var(--tm); }
+  .step.done .step-sub   { color: var(--tm); }
+  .step.error .step-sub  { color: #fca5a5; }
+
+  /* ── Bottom Progress Footer ── */
+  .footer {
+    margin-top: auto;
+    padding-top: 14px;
+  }
+  .progress-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 7px;
+  }
+  #statusText {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--tm);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 82%;
+  }
+  #pctText {
+    font-family: 'JetBrains Mono', 'Consolas', monospace;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ac);
+    font-variant-numeric: tabular-nums;
+  }
   .track {
-    width: 100%; height: 8px;
-    background: rgba(255,255,255,0.07);
-    border-radius: 99px; overflow: hidden;
+    width: 100%;
+    height: 4px;
+    background: var(--bg-3);
+    border-radius: 99px;
+    overflow: hidden;
   }
   .fill {
-    height: 100%; width: 0%;
-    background: linear-gradient(90deg, #e08d3c, #f2aa5c, #fbcf96);
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #ea580c 0%, #f59e0b 100%);
     border-radius: 99px;
+    box-shadow: 0 0 10px rgba(245, 158, 11, 0.35);
     transition: width 0.2s ease;
   }
   .fill.indeterminate {
-    width: 35% !important;
+    width: 32% !important;
     animation: slide 1.2s ease-in-out infinite;
   }
   @keyframes slide {
-    0%   { transform: translateX(-100%); }
-    100% { transform: translateX(300%); }
+    0%   { transform: translateX(-110%); }
+    100% { transform: translateX(340%); }
   }
-
-  .actions {
-    display: none;
-    gap: 10px;
-    margin-top: 14px;
-  }
-  .actions.visible { display: flex; }
-  .btn {
-    flex: 1; padding: 9px 12px; border-radius: 10px;
-    border: 1px solid var(--border); font-size: 12.5px; font-weight: 600;
-    cursor: pointer; transition: 0.15s;
-  }
-  .btn-primary { background: var(--accent); color: #0d0d12; border-color: transparent; }
-  .btn-primary:hover { filter: brightness(1.08); }
-  .btn-ghost { background: rgba(255,255,255,0.06); color: var(--text); }
-  .btn-ghost:hover { background: rgba(255,255,255,0.12); }
 
   .err-banner {
     display: none;
     margin-top: 10px;
     padding: 8px 10px;
     border-radius: 8px;
-    background: rgba(248, 113, 113, 0.12);
-    border: 1px solid rgba(248, 113, 113, 0.35);
+    background: rgba(239, 68, 68, 0.1);
+    border: 1px solid rgba(239, 68, 68, 0.3);
     color: #fecaca;
     font-size: 11.5px;
     line-height: 1.35;
-    max-height: 56px;
+    max-height: 52px;
     overflow-y: auto;
   }
   .err-banner.visible { display: block; }
+
+  .actions {
+    display: none;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .actions.visible { display: flex; }
+  .btn {
+    flex: 1;
+    height: 34px;
+    border-radius: 8px;
+    border: 1px solid var(--bdr);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .btn-primary {
+    background: var(--ac);
+    color: #08090d;
+    border-color: transparent;
+  }
+  .btn-primary:hover { background: #fbbf24; }
+  .btn-ghost {
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--t);
+  }
+  .btn-ghost:hover { background: rgba(255, 255, 255, 0.09); }
 </style>
 </head>
 <body>
 <div class="shell">
-  <div class="header">
-    <div class="brand">
-      <div class="orb">W</div>
-      <div class="title-wrap">
-        <h1>Setting up WinVoice AI</h1>
-        <p>First-time environment check &amp; model setup</p>
-      </div>
+  <div class="titlebar">
+    <div class="tb-brand">
+      <div class="tb-logo-wrap"><img src="assets/logo.png" alt="WinVoice" class="tb-logo" /></div>
+      <span class="tb-name">WinVoice</span>
+      <span class="tb-tag">Setup</span>
     </div>
-    <button class="close-btn" id="quitBtn" title="Cancel &amp; Quit">&times;</button>
+    <button class="tb-close" id="quitBtn" title="Cancel &amp; Quit">&times;</button>
   </div>
 
-  <div class="steps">
-    <div class="step" id="step-ollama">
-      <div class="dot">1</div>
-      <div class="step-info">
-        <div class="step-label">Local AI Engine (Ollama)</div>
-        <div class="step-sub" id="sub-ollama">Checking installation…</div>
-      </div>
+  <div class="body">
+    <div class="intro">
+      <h1>Preparing local voice environment</h1>
+      <p>Configuring offline AI components so WinVoice runs privately on your PC.</p>
     </div>
-    <div class="step" id="step-service">
-      <div class="dot">2</div>
-      <div class="step-info">
-        <div class="step-label">Ollama Background Service</div>
-        <div class="step-sub" id="sub-service">Waiting…</div>
-      </div>
-    </div>
-    <div class="step" id="step-model">
-      <div class="dot">3</div>
-      <div class="step-info">
-        <div class="step-label">Reasoning Model (qwen2.5:7b)</div>
-        <div class="step-sub" id="sub-model">Waiting…</div>
-      </div>
-    </div>
-    <div class="step" id="step-backend">
-      <div class="dot">4</div>
-      <div class="step-info">
-        <div class="step-label">WinVoice Core Services</div>
-        <div class="step-sub" id="sub-backend">Waiting…</div>
-      </div>
-    </div>
-  </div>
 
-  <div class="progress-box">
-    <div class="progress-meta">
-      <span id="statusText">Initializing…</span>
-      <span id="pctText"></span>
+    <div class="checklist">
+      <div class="step" id="step-ollama">
+        <div class="indicator">1</div>
+        <div class="step-text">
+          <div class="step-title">Ollama Runtime</div>
+          <div class="step-sub" id="sub-ollama">Checking installation…</div>
+        </div>
+      </div>
+
+      <div class="step" id="step-service">
+        <div class="indicator">2</div>
+        <div class="step-text">
+          <div class="step-title">Background AI Service</div>
+          <div class="step-sub" id="sub-service">Waiting…</div>
+        </div>
+      </div>
+
+      <div class="step" id="step-model">
+        <div class="indicator">3</div>
+        <div class="step-text">
+          <div class="step-title">Qwen 2.5 Model (7B)</div>
+          <div class="step-sub" id="sub-model">Waiting…</div>
+        </div>
+      </div>
+
+      <div class="step" id="step-backend">
+        <div class="indicator">4</div>
+        <div class="step-text">
+          <div class="step-title">WinVoice Core Services</div>
+          <div class="step-sub" id="sub-backend">Waiting…</div>
+        </div>
+      </div>
     </div>
-    <div class="track"><div class="fill" id="progressFill"></div></div>
-    <div class="err-banner" id="errBanner"></div>
-    <div class="actions" id="actionsBar">
-      <button class="btn btn-primary" id="retryBtn">Retry Setup</button>
-      <button class="btn btn-ghost" id="skipBtn">Continue in Fast Mode</button>
+
+    <div class="footer">
+      <div class="progress-row">
+        <span id="statusText">Initializing…</span>
+        <span id="pctText"></span>
+      </div>
+      <div class="track"><div class="fill" id="progressFill"></div></div>
+      <div class="err-banner" id="errBanner"></div>
+      <div class="actions" id="actionsBar">
+        <button class="btn btn-primary" id="retryBtn">Retry Setup</button>
+        <button class="btn btn-ghost" id="skipBtn">Continue in Fast Mode</button>
+      </div>
     </div>
   </div>
 </div>
 
 <script>
-  const icons = { pending: '', active: '•', done: '✓', error: '!' };
-
   window.setupAPI.onState((s) => {
     ['ollama', 'service', 'model', 'backend'].forEach((k, idx) => {
       const el = document.getElementById('step-' + k);
       const sub = document.getElementById('sub-' + k);
+      const ind = el.querySelector('.indicator');
       const st = (s.steps && s.steps[k]) || { state: 'pending', detail: '' };
       el.className = 'step ' + (st.state || 'pending');
-      el.querySelector('.dot').textContent = icons[st.state] || String(idx + 1);
+      if (st.state === 'done') ind.textContent = '✓';
+      else if (st.state === 'error') ind.textContent = '!';
+      else if (st.state === 'active') ind.textContent = '';
+      else ind.textContent = String(idx + 1);
       if (st.detail !== undefined) sub.textContent = st.detail;
     });
 

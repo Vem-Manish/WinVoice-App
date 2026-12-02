@@ -2,7 +2,7 @@
 'use strict';
 
 const { BrowserWindow, ipcMain } = require('electron');
-const { spawn, execSync } = require('child_process');
+const { spawn } = require('child_process');
 const path  = require('path');
 const http  = require('http');
 const https = require('https');
@@ -55,20 +55,33 @@ function hasRequiredModel(models, required = REQUIRED_MODEL) {
 function findOllama() {
   const candidates = [
     path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Ollama', 'ollama.exe'),
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Ollama', 'ollama.exe'),
     path.join('C:\\', 'Program Files', 'Ollama', 'ollama.exe'),
+    path.join(process.env['ProgramFiles(x86)'] || '', 'Ollama', 'ollama.exe'),
     path.join(process.env.USERPROFILE || '', 'AppData', 'Local', 'Programs', 'Ollama', 'ollama.exe'),
   ];
   for (const c of candidates) {
     if (c && fs.existsSync(c)) return c;
   }
-  try {
-    const out = execSync('where ollama', { timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] })
-      .toString()
-      .trim()
-      .split(/\r?\n/)[0];
-    if (out && fs.existsSync(out.trim())) return out.trim();
-  } catch (_) {}
+  const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    const exe = path.join(dir, 'ollama.exe');
+    try {
+      if (fs.existsSync(exe)) return exe;
+    } catch (_) {}
+  }
   return null;
+}
+
+function formatPullStatus(rawStatus, modelName) {
+  const s = String(rawStatus || '').trim().toLowerCase();
+  if (!s) return `Downloading ${modelName}`;
+  if (s.startsWith('pulling manifest')) return `Preparing ${modelName}…`;
+  if (s.startsWith('pulling ')) return `Downloading ${modelName}`;
+  if (s.startsWith('verifying')) return `Verifying ${modelName}…`;
+  if (s.startsWith('writing')) return `Saving ${modelName}…`;
+  if (s === 'success') return `${modelName} ready`;
+  return `${modelName} (${rawStatus})`;
 }
 
 function findBundledOllamaSetup(app) {
@@ -166,15 +179,15 @@ function installOllamaSilently(setupExePath) {
     const child = spawn(
       setupExePath,
       ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-'],
-      { windowsHide: true, stdio: 'ignore' }
+      { windowsHide: true, stdio: 'ignore', shell: false }
     );
     child.on('error', (err) => reject(new Error(`Failed to start OllamaSetup.exe: ${err.message}`)));
     child.on('exit', async (code) => {
       if (code !== 0) {
         return reject(new Error(`OllamaSetup.exe exited with code ${code}`));
       }
-      // Give Windows filesystem a moment to flush ollama.exe
-      for (let i = 0; i < 15; i++) {
+      // Give Windows filesystem / antivirus a moment to flush ollama.exe
+      for (let i = 0; i < 30; i++) {
         const exe = findOllama();
         if (exe) return resolve(exe);
         await new Promise((r) => setTimeout(r, 400));
@@ -192,6 +205,7 @@ async function startOllamaService(ollamaExe) {
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
+    shell: false,
   });
   proc.unref();
 
@@ -299,7 +313,7 @@ async function runSetupWizard({ app, iconPath, startBackendAndWait }) {
 
     const setupWin = new BrowserWindow({
       icon: iconPath || undefined,
-      width: 480,
+      width: 460,
       height: 430,
       frame: false,
       transparent: true,
@@ -316,9 +330,15 @@ async function runSetupWizard({ app, iconPath, startBackendAndWait }) {
 
     let finished = false;
     let running = false;
+    let lastHadError = false;
 
     const pushState = () => {
       if (!setupWin.isDestroyed() && setupWin.webContents) {
+        const hasErr = Boolean(state.error);
+        if (hasErr !== lastHadError) {
+          lastHadError = hasErr;
+          try { setupWin.setSize(460, hasErr ? 505 : 430); } catch (_) {}
+        }
         setupWin.webContents.send('setup:state', state);
       }
     };
@@ -410,11 +430,12 @@ async function runSetupWizard({ app, iconPath, startBackendAndWait }) {
 
           if (!hasRequiredModel(tags.models, REQUIRED_MODEL)) {
             await pullOllamaModel(REQUIRED_MODEL, (msgStatus, comp, total, pct) => {
+              const label = formatPullStatus(msgStatus, REQUIRED_MODEL);
               state.indeterminate = pct === null;
               state.percent = pct !== null ? pct : 0;
               state.status = total > 0
-                ? `${msgStatus}: ${formatBytes(comp)} / ${formatBytes(total)}`
-                : `Model setup: ${msgStatus}`;
+                ? `${label} · ${formatBytes(comp)} / ${formatBytes(total)}`
+                : label;
               state.steps.model.detail = state.status;
               pushState();
             });
