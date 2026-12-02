@@ -1,7 +1,7 @@
 // setup_manager.js — Automated first-run setup & verification for Ollama, qwen2.5:7b, and WinVoice core
 'use strict';
 
-const { BrowserWindow, ipcMain } = require('electron');
+const { BrowserWindow, ipcMain, powerSaveBlocker } = require('electron');
 const { spawn } = require('child_process');
 const path  = require('path');
 const http  = require('http');
@@ -76,6 +76,8 @@ function findOllama() {
 function formatPullStatus(rawStatus, modelName) {
   const s = String(rawStatus || '').trim().toLowerCase();
   if (!s) return `Downloading ${modelName}`;
+  if (s.startsWith('resuming ')) return `Resuming ${modelName}…`;
+  if (s.startsWith('reconnecting')) return String(rawStatus);
   if (s.startsWith('pulling manifest')) return `Preparing ${modelName}…`;
   if (s.startsWith('pulling ')) return `Downloading ${modelName}`;
   if (s.startsWith('verifying')) return `Verifying ${modelName}…`;
@@ -206,6 +208,10 @@ async function startOllamaService(ollamaExe) {
     stdio: 'ignore',
     windowsHide: true,
     shell: false,
+    env: {
+      ...process.env,
+      OLLAMA_NOPRUNE: '1',
+    },
   });
   proc.unref();
 
@@ -218,9 +224,19 @@ async function startOllamaService(ollamaExe) {
   throw new Error('Ollama service did not respond on port 11434 within 25 seconds.');
 }
 
-function pullOllamaModel(modelName, onProgress) {
+function pullOllamaOnce(modelName, layers, onProgress) {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify({ name: modelName, stream: true });
+    let settled = false;
+    let stallTimer = null;
+
+    const finishErr = (err) => {
+      if (settled) return;
+      settled = true;
+      if (stallTimer) clearTimeout(stallTimer);
+      reject(err);
+    };
+
     const req = http.request(
       {
         host: OLLAMA_HOST,
@@ -235,15 +251,27 @@ function pullOllamaModel(modelName, onProgress) {
       (res) => {
         if (res.statusCode !== 200) {
           res.resume();
-          return reject(new Error(`Ollama pull failed with HTTP ${res.statusCode}`));
+          return finishErr(new Error(`Ollama pull failed with HTTP ${res.statusCode}`));
         }
         let remainder = '';
         let lastEmit = 0;
 
+        const resetStall = () => {
+          if (stallTimer) clearTimeout(stallTimer);
+          stallTimer = setTimeout(() => {
+            res.destroy();
+            req.destroy();
+            finishErr(new Error('Model download stalled (no data received for 90s).'));
+          }, 90000);
+        };
+        resetStall();
+
         res.on('data', (chunk) => {
+          resetStall();
           remainder += chunk.toString('utf8');
           const lines = remainder.split('\n');
           remainder = lines.pop() || '';
+
           for (const raw of lines) {
             const line = raw.trim();
             if (!line) continue;
@@ -251,35 +279,89 @@ function pullOllamaModel(modelName, onProgress) {
               const msg = JSON.parse(line);
               if (msg.error) {
                 res.destroy();
-                return reject(new Error(`Model download error: ${msg.error}`));
+                return finishErr(new Error(`Model download error: ${msg.error}`));
               }
+
+              let reSyncing = false;
+              const digest = msg.digest ? String(msg.digest) : null;
+              const msgTotal = Number(msg.total || 0);
+              const msgComp = Number(msg.completed || 0);
+
+              if (digest && msgTotal > 0) {
+                const prev = layers.get(digest) || { total: msgTotal, completed: 0 };
+                if (msgTotal > 100 * 1024 * 1024 && msgComp < prev.completed) {
+                  reSyncing = true;
+                }
+                layers.set(digest, {
+                  total: Math.max(prev.total, msgTotal),
+                  completed: Math.min(Math.max(prev.total, msgTotal), Math.max(prev.completed, msgComp)),
+                });
+              }
+
+              let aggTotal = 0;
+              let aggComp = 0;
+              for (const l of layers.values()) {
+                aggTotal += l.total;
+                aggComp += l.completed;
+              }
+
               const now = Date.now();
-              if (now - lastEmit >= 150 || msg.status === 'success') {
+              const isTerminalStatus = msg.status === 'success' || String(msg.status || '').startsWith('verifying') || String(msg.status || '').startsWith('writing');
+              if (now - lastEmit >= 150 || isTerminalStatus) {
                 lastEmit = now;
-                const total = Number(msg.total || 0);
-                const completed = Number(msg.completed || 0);
-                const pct = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : null;
-                onProgress(msg.status || 'Downloading…', completed, total, pct);
+                let pct = null;
+                if (msg.status === 'success') {
+                  pct = 100;
+                } else if (aggTotal > 0) {
+                  pct = Math.min(99, Math.round((aggComp / aggTotal) * 100));
+                }
+                const displayStatus = reSyncing ? `Resuming ${modelName} chunk` : (msg.status || 'Downloading…');
+                onProgress(displayStatus, aggComp, aggTotal, pct);
               }
             } catch (_) {}
           }
         });
 
         res.on('end', async () => {
+          if (stallTimer) clearTimeout(stallTimer);
+          if (settled) return;
           const check = await fetchOllamaTags(3000);
           if (check.up && hasRequiredModel(check.models, modelName)) {
+            settled = true;
             return resolve(true);
           }
-          reject(new Error(`Pull completed, but ${modelName} was not found in Ollama model list.`));
+          finishErr(new Error(`Pull stream ended before ${modelName} finished installing.`));
         });
 
-        res.on('error', reject);
+        res.on('error', (err) => finishErr(err));
       }
     );
-    req.on('error', (err) => reject(new Error(`Cannot reach Ollama API to pull model: ${err.message}`)));
+    req.on('error', (err) => finishErr(new Error(`Cannot reach Ollama API to pull model: ${err.message}`)));
     req.write(payload);
     req.end();
   });
+}
+
+async function pullOllamaModel(modelName, onProgress) {
+  const layers = new Map();
+  const maxAttempts = 3;
+  let lastErr = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await pullOllamaOnce(modelName, layers, onProgress);
+    } catch (err) {
+      lastErr = err;
+      // Do not retry fatal disk-space or invalid-model errors
+      const msg = String(err.message || '').toLowerCase();
+      if (msg.includes('no space') || msg.includes('not found') || attempt === maxAttempts) {
+        throw err;
+      }
+      onProgress(`Reconnecting (${attempt}/${maxAttempts - 1})…`, 0, 0, null);
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+  }
+  throw lastErr || new Error(`Failed to download ${modelName}`);
 }
 
 async function quickCheckReady() {
@@ -331,6 +413,8 @@ async function runSetupWizard({ app, iconPath, startBackendAndWait }) {
     let finished = false;
     let running = false;
     let lastHadError = false;
+    let psbId = null;
+    try { psbId = powerSaveBlocker.start('prevent-app-suspension'); } catch (_) {}
 
     const pushState = () => {
       if (!setupWin.isDestroyed() && setupWin.webContents) {
@@ -344,6 +428,10 @@ async function runSetupWizard({ app, iconPath, startBackendAndWait }) {
     };
 
     const cleanupHandlers = () => {
+      if (psbId !== null) {
+        try { powerSaveBlocker.stop(psbId); } catch (_) {}
+        psbId = null;
+      }
       ipcMain.removeAllListeners('setup:retry');
       ipcMain.removeAllListeners('setup:skip');
       ipcMain.removeAllListeners('setup:quit');
