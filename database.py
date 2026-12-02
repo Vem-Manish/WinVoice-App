@@ -6,15 +6,10 @@ try:
 except ImportError:
     from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship
-from passlib.context import CryptContext
 import bcrypt
 from app_paths import DATA_DIR, load_app_env
 
 load_app_env()
-
-# --- FIX FOR BCRYPT VERSION ERROR ---
-if not hasattr(bcrypt, "__about__"):
-    bcrypt.__about__ = type('about', (object,), {'__version__': bcrypt.__version__})
 
 # --- CONNECT TO CLOUD DATABASE WITH SQLITE FALLBACK ---
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -53,8 +48,6 @@ else:
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
 
 class User(Base):
     __tablename__ = "users"
@@ -79,9 +72,19 @@ def init_db():
     Base.metadata.create_all(bind=engine)
 
 
+def _pw_bytes(password: str) -> bytes:
+    """Truncate UTF-8 password bytes to bcrypt's 72-byte hard limit."""
+    return (password or "").encode("utf-8")[:72]
+
+
 def verify_password(plain_password, hashed_password):
-    return pwd_context.verify(plain_password, hashed_password)
+    if not plain_password or not hashed_password:
+        return False
+    try:
+        return bcrypt.checkpw(_pw_bytes(plain_password), hashed_password.encode("utf-8"))
+    except Exception:
+        return False
 
 
 def get_password_hash(password):
-    return pwd_context.hash(password)
+    return bcrypt.hashpw(_pw_bytes(password), bcrypt.gensalt()).decode("utf-8")

@@ -464,16 +464,26 @@ async def signup(
         password: str = Form(...),
         session: Session = Depends(get_db),
 ):
-    if session.query(db.User).filter(db.User.email == email).first():
-        return {"status": "error", "message": "Email already registered"}
+    from sqlalchemy import func
+    clean_name = name.strip()
+    clean_email = email.strip().lower()
+    if not clean_name or not clean_email or len(password) < 6:
+        return {"status": "error", "message": "Please fill in all fields (password min 6 chars)."}
+    try:
+        if session.query(db.User).filter(func.lower(db.User.email) == clean_email).first():
+            return {"status": "error", "message": "Email already registered"}
 
-    session.add(db.User(
-        username=name,
-        email=email,
-        hashed_password=db.get_password_hash(password),
-    ))
-    session.commit()
-    return {"status": "success", "message": "Account created"}
+        session.add(db.User(
+            username=clean_name,
+            email=clean_email,
+            hashed_password=db.get_password_hash(password),
+        ))
+        session.commit()
+        return {"status": "success", "message": "Account created"}
+    except Exception as e:
+        session.rollback()
+        print(f"[Signup Error] {e}")
+        return {"status": "error", "message": f"Signup failed: {e}"}
 
 
 @app.post("/login")
@@ -482,15 +492,21 @@ async def login(
         password: str = Form(...),
         session: Session = Depends(get_db),
 ):
-    user = session.query(db.User).filter(db.User.email == email).first()
-    if not user or not db.verify_password(password, user.hashed_password):
-        return {"status": "error", "message": "Invalid credentials"}
+    from sqlalchemy import func
+    clean_email = email.strip().lower()
+    try:
+        user = session.query(db.User).filter(func.lower(db.User.email) == clean_email).first()
+        if not user or not db.verify_password(password, user.hashed_password):
+            return {"status": "error", "message": "Invalid credentials"}
 
-    with open(CURRENT_USER_FILE, "w", encoding="utf-8") as f:
-        json.dump({"email": user.email, "username": user.username}, f)
+        with open(CURRENT_USER_FILE, "w", encoding="utf-8") as f:
+            json.dump({"email": user.email, "username": user.username}, f)
 
-    # Return both status and redirect for compatibility with old/new frontends
-    return {"status": "success", "redirect": "/homepage"}
+        # Return both status and redirect for compatibility with old/new frontends
+        return {"status": "success", "redirect": "/homepage"}
+    except Exception as e:
+        print(f"[Login Error] {e}")
+        return {"status": "error", "message": f"Login failed: {e}"}
 
 
 @app.post("/logout")

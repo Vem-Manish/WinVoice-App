@@ -89,7 +89,6 @@ hiddenimports = [
 ]
 
 hiddenimports += collect_submodules('uvicorn')
-hiddenimports += collect_submodules('passlib')
 hiddenimports += collect_submodules('pyttsx3')
 hiddenimports += collect_submodules('edge_tts')
 hiddenimports += collect_submodules('apscheduler')
