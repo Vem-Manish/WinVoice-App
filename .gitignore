@@ -2,6 +2,7 @@
 # SECRETS, CREDENTIALS & SENSITIVE TOKENS
 # ==============================================================================
 .env
+.env.oauth
 .env.local
 .env.*.local
 session.json

@@ -1,23 +1,19 @@
 """
-voice_auth.py — Wake-word detection and Speaker Verification for WinVoice
-Uses openwakeword ONNX model for "Hey WinVoice" and SpeechBrain for Speaker Verification.
-
-NOTE: numpy, pyaudio and torch are imported lazily (inside functions) to avoid
-the 'NDArray circular import' crash that occurs when multiple modules import
-numpy simultaneously during FastAPI startup.
+voice_auth.py — Wake-word detection and Speaker Verification for WinVoice.
+Uses openwakeword ONNX model for "Hey WinVoice" and lightweight pure NumPy/SciPy
+MFCC acoustic embeddings for local Speaker Verification (~15ms, no PyTorch bloat).
 """
 
-import os, time, threading
+import os
+import time
+import threading
 from collections import deque
 from pathlib import Path
 import requests
 
-# ── FIX FOR WINDOWS ERROR 1314 ──
-os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
-os.environ["HF_HUB_DISABLE_SYMLINKS"] = "1"
-
 # ── Paths ──────────────────────────────────────────────────────────────
 from app_paths import BUNDLE_PATH, DATA_PATH as BASE_DIR
+
 MODEL_FILE = BUNDLE_PATH / "hey_win_voice.onnx"
 if not MODEL_FILE.exists():
     MODEL_FILE = BASE_DIR / "hey_win_voice.onnx"
@@ -25,92 +21,140 @@ PROFILE_FILE = BASE_DIR / ".voice_profile.npy"
 
 # ── Config ─────────────────────────────────────────────────────────────
 WAKE_THRESHOLD = float(os.getenv("WAKE_THRESHOLD", "0.05"))
-VERIFY_THRESHOLD = float(os.getenv("VERIFY_THRESHOLD", "0.200"))
-WAKE_WORD      = "Hey WinVoice"
+_raw_verify_th = float(os.getenv("VERIFY_THRESHOLD", "0.82"))
+# Legacy .env.example shipped 0.200 for SpeechBrain ECAPA; adjust cleanly for MFCC cosine similarity
+VERIFY_THRESHOLD = _raw_verify_th if _raw_verify_th >= 0.50 else 0.82
+WAKE_WORD = "Hey WinVoice"
 
 # ── Audio constants ────────────────────────────────────────────────────
 FORMAT   = 8       # pyaudio.paInt16 = 8  (avoids importing pyaudio at module level)
 CHANNELS = 1
 RATE     = 16000
-CHUNK    = 1280   # 80ms — required frame size for openwakeword
+CHUNK    = 1280    # 80ms — required frame size for openwakeword
 
 # ── Enrollment state ───────────────────────────────────────────────────
 is_enrolling: bool     = False
 temp_enroll_wavs: list = []
-_enroll_buffer: list   = [] # Filled by the listener thread during enrollment
+_enroll_buffer: list   = []  # Filled by the listener thread during enrollment
 
 # ── Lazy singletons ────────────────────────────────────────────────────
-_oww        = None
-_oww_lock   = threading.Lock()
-_model_key  = None
-
-_spk_model  = None
-_spk_lock   = threading.Lock()
+_oww         = None
+_oww_lock    = threading.Lock()
+_model_key   = None
 _profile_emb = None
+_mel_fb_cache = None
+
 
 def _get_oww():
     global _oww, _model_key
-    if _oww is not None: return _oww, _model_key, None
+    if _oww is not None:
+        return _oww, _model_key, None
     with _oww_lock:
-        if _oww is not None: return _oww, _model_key, None
-        if not MODEL_FILE.exists(): return None, None, f"Model file not found: {MODEL_FILE}"
+        if _oww is not None:
+            return _oww, _model_key, None
+        if not MODEL_FILE.exists():
+            return None, None, f"Model file not found: {MODEL_FILE}"
         try:
             from openwakeword.model import Model
-            _oww       = Model(wakeword_models=[str(MODEL_FILE)])
+            _oww = Model(wakeword_models=[str(MODEL_FILE)])
             _model_key = list(_oww.models.keys())[0]
             print(f"[VoiceAuth] Wake model loaded: '{_model_key}'  threshold={WAKE_THRESHOLD}")
             return _oww, _model_key, None
         except Exception as e:
             return None, None, str(e)
 
-def _get_spk_model():
-    global _spk_model
-    if _spk_model is not None: return _spk_model
-    with _spk_lock:
-        if _spk_model is not None: return _spk_model
-        try:
-            from speechbrain.inference.speaker import SpeakerRecognition
-            import logging
-            logging.getLogger("speechbrain").setLevel(logging.ERROR)
 
-            _spk_model = SpeakerRecognition.from_hparams(
-                source="speechbrain/spkrec-ecapa-voxceleb",
-                savedir=str(BASE_DIR / "pretrained_models" / "spkrec-ecapa-voxceleb")
-            )
-            print("[VoiceAuth] Speaker Verification model loaded.")
-            return _spk_model
-        except Exception as e:
-            print(f"[VoiceAuth] Could not load SpeechBrain: {e}")
-            return None
+def _get_mel_filterbank(sr: int = RATE, n_fft: int = 512, n_mels: int = 40):
+    global _mel_fb_cache
+    if _mel_fb_cache is not None:
+        return _mel_fb_cache
+    import numpy as np
+    fmin = 2595.0 * np.log10(1.0 + 250.0 / 700.0)
+    fmax = 2595.0 * np.log10(1.0 + (sr / 2.0 - 400.0) / 700.0)
+    mels = np.linspace(fmin, fmax, n_mels + 2)
+    hz = 700.0 * (10.0 ** (mels / 2595.0) - 1.0)
+    bins = np.floor((n_fft + 1) * hz / sr).astype(int)
+    fb = np.zeros((n_mels, n_fft // 2 + 1), dtype=np.float32)
+    for m in range(1, n_mels + 1):
+        a, b, c = bins[m - 1], bins[m], bins[m + 1]
+        if b > a:
+            fb[m - 1, a:b] = (np.arange(a, b) - a) / float(b - a)
+        if c > b:
+            fb[m - 1, b:c] = (c - np.arange(b, c)) / float(c - b)
+    _mel_fb_cache = fb
+    return fb
+
+
+def _extract_embedding(pcm_bytes: bytes):
+    """Extract a 174-dim L2-normalized vocal-tract MFCC embedding using NumPy & SciPy."""
+    import numpy as np
+    from scipy.fft import rfft, dct
+
+    pcm = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+    if pcm.size < 800:
+        raise ValueError("Audio sample too short.")
+
+    # Pre-emphasis + framing (25ms frame, 10ms hop)
+    y = np.append(pcm[0], pcm[1:] - 0.97 * pcm[:-1]).astype(np.float32)
+    n_fft = 512
+    hop = 160
+    if len(y) < n_fft:
+        y = np.pad(y, (0, n_fft - len(y)))
+    frames = np.lib.stride_tricks.sliding_window_view(y, n_fft)[::hop]
+
+    # Voice-activity energy gate: retain active speech frames when available
+    rms = np.sqrt(np.mean(frames ** 2, axis=1))
+    peak = float(np.max(rms)) if rms.size else 0.0
+    if peak < 0.002:
+        raise ValueError("Microphone input appears silent. Speak closer to the mic.")
+    active = rms >= max(0.003, 0.15 * peak)
+    if int(np.sum(active)) >= 8:
+        frames = frames[active]
+
+    win = np.hanning(n_fft).astype(np.float32)
+    power = np.abs(rfft(frames * win, n=n_fft)) ** 2
+    fb = _get_mel_filterbank(RATE, n_fft, 40)
+    log_mel = np.log(np.maximum(power @ fb.T, 1e-9))
+
+    mfcc = dct(log_mel, type=2, axis=1, norm="ortho")[:, 1:30].T  # 29 coeffs (skip c0 loudness)
+    if mfcc.shape[1] < 3:
+        mfcc = np.pad(mfcc, ((0, 0), (0, 3 - mfcc.shape[1])), mode="edge")
+    d1 = np.gradient(mfcc, axis=1)
+    d2 = np.gradient(d1, axis=1)
+    feats = np.concatenate([mfcc, d1, d2], axis=0)
+    vec = np.concatenate([np.mean(feats, axis=1), np.std(feats, axis=1)]).astype(np.float32)
+    norm = float(np.linalg.norm(vec))
+    return vec / (norm + 1e-9)
+
 
 def _load_profile():
-    """Load speaker embedding from disk. Heavy imports are deferred here."""
+    """Load saved NumPy voiceprint embedding from disk."""
     global _profile_emb
     if PROFILE_FILE.exists():
         try:
             import numpy as np
-            import torch
-            arr = np.load(PROFILE_FILE, allow_pickle=True)
-            _profile_emb = torch.tensor(arr.astype(np.float32) if not arr.dtype == object else arr.tolist())
-            print("[VoiceAuth] Speaker profile loaded successfully.")
+            arr = np.load(PROFILE_FILE, allow_pickle=False).astype(np.float32)
+            if arr.ndim == 1 and arr.size == 174:
+                _profile_emb = arr / (float(np.linalg.norm(arr)) + 1e-9)
+                print("[VoiceAuth] Speaker profile loaded successfully.")
+            else:
+                print("[VoiceAuth] Incompatible legacy profile dimension; please re-enroll.")
+                PROFILE_FILE.unlink(missing_ok=True)
+                _profile_emb = None
         except Exception as e:
             print(f"[VoiceAuth] Error loading profile, resetting: {e}")
-            PROFILE_FILE.unlink(missing_ok=True) # Delete corrupted file
+            PROFILE_FILE.unlink(missing_ok=True)
             _profile_emb = None
 
+
 def _load_profile_deferred():
-    """Called from a background thread after startup to avoid circular imports."""
     import time as _t
-    _t.sleep(3)  # wait for numpy to fully initialize across all modules
+    _t.sleep(2)
     _load_profile()
+
 
 threading.Thread(target=_load_profile_deferred, daemon=True, name="VoiceProfileLoader").start()
 
-def _bytes_to_tensor(pcm_bytes: bytes):
-    import numpy as np
-    import torch
-    pcm = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
-    return torch.tensor(pcm).unsqueeze(0)
 
 # ══════════════════════════════════════════════════════════════════════
 # PUBLIC API
@@ -119,57 +163,77 @@ def _bytes_to_tensor(pcm_bytes: bytes):
 def is_model_ready() -> bool:
     return MODEL_FILE.exists()
 
+
 def is_enrolled() -> bool:
     return PROFILE_FILE.exists() and _profile_emb is not None
 
+
+def _record_direct_fallback(duration: float) -> bytes:
+    """Fallback direct PyAudio capture if background WakeWordListener isn't active."""
+    import pyaudio
+    pa = pyaudio.PyAudio()
+    stream = None
+    chunks = []
+    try:
+        stream = pa.open(format=FORMAT, channels=CHANNELS, rate=RATE, input=True, frames_per_buffer=CHUNK)
+        num_frames = max(1, int((RATE * duration) / CHUNK))
+        for _ in range(num_frames):
+            chunks.append(stream.read(CHUNK, exception_on_overflow=False))
+    finally:
+        if stream:
+            try:
+                stream.stop_stream()
+                stream.close()
+            except Exception:
+                pass
+        pa.terminate()
+    return b"".join(chunks)
+
+
 def record_sample(duration: float = 3.0) -> bytes:
     """
-    Records audio by signaling the existing background PyAudio thread to
-    pipe data into _enroll_buffer, completely avoiding concurrency crashes.
+    Captures an enrollment sample by piping data from the background PyAudio
+    listener thread, falling back to direct PyAudio capture if idle.
     """
     global is_enrolling, _enroll_buffer
     _enroll_buffer.clear()
     is_enrolling = True
-
-    # Block logically while the background thread fills the buffer
     time.sleep(duration)
-
     is_enrolling = False
+
     pcm = b"".join(_enroll_buffer)
     if not pcm:
-        raise Exception("Failed to capture audio. Is the microphone in use?")
+        pcm = _record_direct_fallback(duration)
+    if not pcm:
+        raise Exception("Failed to capture audio. Is a microphone connected?")
 
     temp_enroll_wavs.append(pcm)
     return pcm
 
+
 def commit_enrollment() -> bool:
     import numpy as np
-    import torch
     global is_enrolling, _profile_emb
-    if not temp_enroll_wavs: return False
+    if not temp_enroll_wavs:
+        return False
 
     is_enrolling = True
     try:
-        spk = _get_spk_model()
-        if not spk: return False
+        embeddings = [_extract_embedding(pcm) for pcm in temp_enroll_wavs]
+        avg_emb = np.mean(np.stack(embeddings, axis=0), axis=0).astype(np.float32)
+        avg_emb = avg_emb / (float(np.linalg.norm(avg_emb)) + 1e-9)
 
-        embeddings = []
-        for pcm in temp_enroll_wavs:
-            t = _bytes_to_tensor(pcm)
-            emb = spk.encode_batch(t)
-            embeddings.append(emb)
-
-        avg_emb = torch.mean(torch.stack([e.squeeze() for e in embeddings]), dim=0)
-        np.save(PROFILE_FILE, avg_emb.detach().cpu().numpy())
+        np.save(PROFILE_FILE, avg_emb)
         _profile_emb = avg_emb
         temp_enroll_wavs.clear()
         print("[VoiceAuth] Enrollment committed successfully!")
         return True
     except Exception as e:
         print(f"[VoiceAuth] Enrollment failed: {e}")
-        return False
+        raise
     finally:
         is_enrolling = False
+
 
 def delete_enrollment() -> bool:
     global _profile_emb
@@ -179,26 +243,17 @@ def delete_enrollment() -> bool:
         PROFILE_FILE.unlink()
     return True
 
-def verify_speaker(pcm: bytes) -> bool:
-    import torch
-    if not is_enrolled():
-        return True # Allow anyone if no profile is set up
 
-    spk = _get_spk_model()
-    if not spk or _profile_emb is None:
+def verify_speaker(pcm: bytes) -> bool:
+    import numpy as np
+    if not is_enrolled() or _profile_emb is None:
         return True
 
-    t = _bytes_to_tensor(pcm)
-    emb = spk.encode_batch(t)
-
-    # --- FIX: Force both tensors to CPU so PyTorch doesn't crash ---
-    emb_cpu = emb.squeeze(0).cpu()
-    prof_cpu = _profile_emb.squeeze(0).cpu()
-
-    score = torch.nn.functional.cosine_similarity(emb_cpu, prof_cpu, dim=-1).item()
+    emb = _extract_embedding(pcm)
+    score = float(np.dot(emb, _profile_emb))
     print(f"[VoiceAuth] Verification Score: {score:.3f} (threshold={VERIFY_THRESHOLD})")
-
     return score >= VERIFY_THRESHOLD
+
 
 # ══════════════════════════════════════════════════════════════════════
 # WAKE WORD LISTENER
@@ -206,14 +261,13 @@ def verify_speaker(pcm: bytes) -> bool:
 
 class WakeWordListener:
     def __init__(self, on_wake):
-        self.on_wake  = on_wake
+        self.on_wake = on_wake
         self._running = False
-        self._thread  = threading.Thread(target=self._run, daemon=True, name="WakeWordListener")
+        self._thread = threading.Thread(target=self._run, daemon=True, name="WakeWordListener")
 
     def start(self):
         self._running = True
         self._thread.start()
-        threading.Thread(target=_get_spk_model, daemon=True).start()
 
     def stop(self):
         self._running = False
@@ -226,7 +280,7 @@ class WakeWordListener:
             print(f"[WakeWord] Cannot start: {err}")
             return
 
-        pa     = pyaudio.PyAudio()
+        pa = pyaudio.PyAudio()
         stream = None
         try:
             stream = pa.open(format=FORMAT, channels=CHANNELS, rate=RATE, input=True, frames_per_buffer=CHUNK)
@@ -234,10 +288,9 @@ class WakeWordListener:
             print(f"[WakeWord] Failed to open stream: {e}")
             pa.terminate()
             return
-            
+
         print(f"[WakeWord] Listening for '{WAKE_WORD}'… (threshold={WAKE_THRESHOLD})")
 
-        # 2.5 second ring buffer (Fast lookup)
         RING_CHUNKS = int((RATE * 2.5) / CHUNK)
         audio_buffer = deque(maxlen=RING_CHUNKS)
 
@@ -245,7 +298,6 @@ class WakeWordListener:
             while self._running:
                 raw = stream.read(CHUNK, exception_on_overflow=False)
 
-                # If enrolling, pipe audio to the temp buffer instead of predicting
                 if is_enrolling:
                     _enroll_buffer.append(raw)
                     continue
@@ -255,42 +307,34 @@ class WakeWordListener:
                 preds = oww.predict(pcm)
                 score = float(preds.get(model_key, 0.0))
 
-                # --- RESTORED: Debug prints for low-confidence detections ---
                 if score >= 0.01:
                     print(f"[WakeWord Debug] Score: {score:.4f}")
 
                 if score >= WAKE_THRESHOLD:
                     print(f"[WakeWord] '{WAKE_WORD}' detected! score={score:.3f}")
-
-                    # --- CRASH-PROOF WRAPPER ---
                     try:
                         if is_enrolled():
                             buffered_raw = b"".join(audio_buffer)
-                            print(f"[WakeWord] Verifying speaker...")
+                            print("[WakeWord] Verifying speaker...")
                             if not verify_speaker(buffered_raw):
-                                print(f"[WakeWord] ❌ Speaker verification failed. Ignoring.")
+                                print("[WakeWord] ❌ Speaker verification failed. Ignoring.")
                                 time.sleep(1.0)
                                 continue
-                            print(f"[WakeWord] ✅ Speaker VERIFIED!")
+                            print("[WakeWord] ✅ Speaker VERIFIED!")
 
                         self.on_wake()
 
-                        # --- ELECTRON WAKE WORD BRIDGE TRIGGER ---
                         try:
-                            requests.post('http://127.0.0.1:8000/wake/trigger', timeout=1)
+                            requests.post("http://127.0.0.1:8000/wake/trigger", timeout=1)
                         except Exception:
                             pass
-
                     except Exception as e:
                         print(f"[WakeWord] ❌ Error during wake process: {e}")
 
-                    # Brief cooldown to prevent double-fires
                     time.sleep(1.5)
                     audio_buffer.clear()
-
         finally:
             if stream:
                 stream.stop_stream()
                 stream.close()
             pa.terminate()
-            print("[WakeWord] Listener stopped")

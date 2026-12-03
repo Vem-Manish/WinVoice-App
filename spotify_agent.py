@@ -140,8 +140,8 @@ def _get_spotify():
     try:
         import spotipy
         from spotipy.oauth2 import SpotifyOAuth
-        from dotenv import load_dotenv
-        load_dotenv()
+        from app_paths import load_app_env
+        load_app_env()
 
         client_id     = os.getenv("SPOTIFY_CLIENT_ID", "")
         client_secret = os.getenv("SPOTIFY_CLIENT_SECRET", "")

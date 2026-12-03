@@ -16,7 +16,7 @@
 import time
 import webbrowser
 import threading
-import multiprocessing
+import queue
 import json
 import os
 import subprocess
@@ -68,145 +68,109 @@ Task: send it to manish
 # CALIBRATION — WinVoice-themed popup
 # ══════════════════════════════════════════════════════════════════════
 
-def _calibration_process(result_queue: multiprocessing.Queue):
+def _calibration_process(result_queue: queue.Queue):
     try:
+        import ctypes
+        import tkinter as tk
         import pyautogui
-        # PySide6 handles Windows high-DPI correctly (unlike tkinter)
-        from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout,
-                                       QHBoxLayout, QLabel, QPushButton)
-        from PySide6.QtCore import Qt, QTimer
-        from PySide6.QtGui import QFont
 
-        app = QApplication(sys.argv)
+        # Ensure physical pixel coordinates match high-DPI Windows scaling 1:1
+        if sys.platform == "win32":
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            except Exception:
+                try:
+                    ctypes.windll.user32.SetProcessDPIAware()
+                except Exception:
+                    pass
 
         captured = [None]
-
-        # ── Main window ──────────────────────────────────────────────────
-        win = QWidget()
-        win.setWindowTitle("WinVoice — WhatsApp Calibration")
-        win.setFixedSize(700, 460)
-        win.setWindowFlags(win.windowFlags() | Qt.WindowStaysOnTopHint)
-        win.setStyleSheet("""
-            QWidget#main {
-                background: #0d0d12;
-                border: 2px solid #e3963e;
-            }
-        """)
-        win.setObjectName("main")
-
-        layout = QVBoxLayout(win)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-
-        # ── Header bar ───────────────────────────────────────────────────
-        header = QWidget()
-        header.setFixedHeight(52)
-        header.setStyleSheet("background: #13131a;")
-        hdr_layout = QHBoxLayout(header)
-        hdr_layout.setContentsMargins(20, 0, 20, 0)
-
-        title = QLabel("WhatsApp Configuration")
-        title.setFont(QFont("Segoe UI", 12, QFont.Bold))
-        title.setStyleSheet("color: #e3963e;")
-        hdr_layout.addWidget(title)
-        
-        layout.addWidget(header)
-
-        # ── Body ─────────────────────────────────────────────────────────
-        body = QWidget()
-        body.setStyleSheet("background: #0d0d12;")
-        body_layout = QVBoxLayout(body)
-        body_layout.setContentsMargins(40, 30, 40, 30)
-        body_layout.setAlignment(Qt.AlignCenter)
-
-        instruction = QLabel("Place your cursor on the WhatsApp\nsearch bar when the timer hits 0.")
-        instruction.setFont(QFont("Segoe UI", 16, QFont.Bold))
-        instruction.setStyleSheet("color: #ffffff; background: transparent;")
-        instruction.setAlignment(Qt.AlignCenter)
-        body_layout.addWidget(instruction)
-
-        body_layout.addSpacing(20)
-
-        # Countdown label (hidden initially)
-        cnt_label = QLabel("")
-        cnt_label.setFont(QFont("Segoe UI", 96, QFont.Bold))
-        cnt_label.setStyleSheet("color: #e3963e; background: transparent;")
-        cnt_label.setAlignment(Qt.AlignCenter)
-        cnt_label.hide()
-        body_layout.addWidget(cnt_label)
-
-        # Status label (hidden initially)
-        status_label = QLabel("")
-        status_label.setFont(QFont("Segoe UI", 12))
-        status_label.setStyleSheet("color: #10b981; background: transparent; font-style: italic;")
-        status_label.setAlignment(Qt.AlignCenter)
-        status_label.hide()
-        body_layout.addWidget(status_label)
-
-        # Start button
-        start_btn = QPushButton("Start")
-        start_btn.setFixedSize(200, 55)
-        start_btn.setFont(QFont("Segoe UI", 14, QFont.Bold))
-        start_btn.setCursor(Qt.PointingHandCursor)
-        start_btn.setStyleSheet("""
-            QPushButton {
-                background: #e3963e;
-                color: #ffffff;
-                border: none;
-                border-radius: 8px;
-            }
-            QPushButton:hover {
-                background: #f2aa5c;
-            }
-            QPushButton:pressed {
-                background: #c97f2e;
-            }
-        """)
-        body_layout.addWidget(start_btn, alignment=Qt.AlignCenter)
-
-        layout.addWidget(body)
-
-        # ── Countdown logic ──────────────────────────────────────────────
-        timer = QTimer()
-        timer.setInterval(1000)
         countdown = [10]
+        running = [False]
 
-        def on_tick():
+        root = tk.Tk()
+        root.title("WinVoice — WhatsApp Calibration")
+        root.configure(bg="#08090d")
+        root.resizable(False, False)
+        root.attributes("-topmost", True)
+
+        w, h = 620, 400
+        sw = root.winfo_screenwidth()
+        sh = root.winfo_screenheight()
+        root.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
+
+        # Outer border frame
+        outer = tk.Frame(root, bg="#08090d", highlightbackground="#f59e0b", highlightthickness=2)
+        outer.pack(fill="both", expand=True)
+
+        # Header
+        header = tk.Frame(outer, bg="#0e1018", height=50)
+        header.pack(fill="x", side="top")
+        header.pack_propagate(False)
+        tk.Label(
+            header, text="WhatsApp Web Calibration",
+            font=("Segoe UI", 12, "bold"), fg="#f59e0b", bg="#0e1018"
+        ).pack(side="left", padx=20)
+
+        # Body
+        body = tk.Frame(outer, bg="#08090d")
+        body.pack(fill="both", expand=True, padx=32, pady=24)
+
+        tk.Label(
+            body,
+            text="Open WhatsApp Web in Chrome/Edge, then click Start\nand hover your cursor over the WhatsApp search bar.",
+            font=("Segoe UI", 13, "bold"), fg="#f0f2f6", bg="#08090d", justify="center"
+        ).pack(pady=(8, 18))
+
+        cnt_label = tk.Label(body, text="", font=("Segoe UI", 64, "bold"), fg="#f59e0b", bg="#08090d")
+        status_label = tk.Label(body, text="", font=("Segoe UI", 11, "italic"), fg="#10b981", bg="#08090d")
+
+        def tick():
+            if not running[0]:
+                return
             countdown[0] -= 1
             n = countdown[0]
             if n <= 0:
-                timer.stop()
-                captured[0] = pyautogui.position()
-                cnt_label.setText("✓")
-                cnt_label.setStyleSheet("color: #10b981; background: transparent;")
-                status_label.setText("Done! Position saved.")
-                status_label.show()
-                result_queue.put({"ok": True,
-                                  "x": int(captured[0][0]),
-                                  "y": int(captured[0][1])})
-                QTimer.singleShot(1200, app.quit)
+                pos = pyautogui.position()
+                captured[0] = (int(pos[0]), int(pos[1]))
+                cnt_label.config(text="✓", fg="#10b981")
+                status_label.config(text=f"Position locked at ({captured[0][0]}, {captured[0][1]}). Saving…")
+                status_label.pack(pady=(6, 0))
+                result_queue.put({"ok": True, "x": captured[0][0], "y": captured[0][1]})
+                root.after(1100, root.destroy)
                 return
-            cnt_label.setText(str(n))
-            if n <= 5:
-                cnt_label.setStyleSheet("color: #10b981; background: transparent;")
-
-        timer.timeout.connect(on_tick)
+            cnt_label.config(text=str(n), fg="#10b981" if n <= 5 else "#f59e0b")
+            root.after(1000, tick)
 
         def on_start():
-            start_btn.hide()
-            cnt_label.setText("10")
-            cnt_label.show()
-            status_label.show()
-            timer.start()
+            running[0] = True
+            start_btn.pack_forget()
+            cnt_label.config(text="10", fg="#f59e0b")
+            cnt_label.pack(pady=(4, 4))
+            status_label.config(text="Keep your cursor on the WhatsApp search bar…", fg="#8b95a8")
+            status_label.pack(pady=(4, 0))
+            root.after(1000, tick)
 
-        start_btn.clicked.connect(on_start)
+        start_btn = tk.Button(
+            body, text="Start 10s Countdown", command=on_start,
+            font=("Segoe UI", 12, "bold"), fg="#08090d", bg="#f59e0b",
+            activebackground="#fbbf24", activeforeground="#08090d",
+            relief="flat", bd=0, padx=26, pady=12, cursor="hand2"
+        )
+        start_btn.pack(pady=16)
 
-        # ── Centre on screen and show ────────────────────────────────────
-        screen = app.primaryScreen().geometry()
-        win.move((screen.width() - win.width()) // 2,
-                 (screen.height() - win.height()) // 2)
-        win.show()
-        app.exec()
+        root.update_idletasks()
+        root.deiconify()
+        if sys.platform == "win32":
+            try:
+                hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+                ctypes.windll.user32.ShowWindow(hwnd, 5)  # SW_SHOW overrides parent SW_HIDE
+                ctypes.windll.user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+        root.lift()
+        root.focus_force()
+        root.mainloop()
 
         if captured[0] is None:
             result_queue.put({"ok": False, "error": "Closed before calibration completed."})
@@ -232,31 +196,30 @@ def _save_cal(x: int, y: int):
 
 def calibrate_whatsapp() -> str:
     """
-    Spawn a child process that owns Tkinter entirely.
-    Waits for the result via a multiprocessing Queue.
-    Safe to call from any thread (including asyncio workers).
+    Run the calibration GUI on a dedicated thread owning Tkinter entirely.
+    Waits for the result via a thread-safe Queue.
     """
     try:
         import pyautogui  # just to check it's installed
     except ImportError:
         return "❌ pyautogui not installed. Run: pip install pyautogui"
 
-    result_queue: multiprocessing.Queue = multiprocessing.Queue()
+    result_queue: queue.Queue = queue.Queue()
 
-    proc = multiprocessing.Process(
+    t = threading.Thread(
         target=_calibration_process,
         args=(result_queue,),
-        daemon=True
+        daemon=True,
+        name="WhatsAppCalibrator"
     )
-    proc.start()
-    proc.join(timeout=90)
+    t.start()
+    t.join(timeout=90)
 
-    if proc.is_alive():
-        proc.terminate()
+    if t.is_alive():
         return "⏱️ Calibration timed out. Please try again."
 
     if result_queue.empty():
-        return "❌ Calibration process ended without a result."
+        return "❌ Calibration window closed without a result."
 
     res = result_queue.get()
     if not res.get("ok"):

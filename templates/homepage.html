@@ -2605,6 +2605,23 @@ input[type="checkbox"], input[type="radio"] {
   </div>
 </div>
 
+<!-- OAuth Credentials Config Modal -->
+<div class="overlay" id="oauthConfigModal" onclick="if(event.target===this)closeModal('oauthConfigModal')">
+  <div class="modal">
+    <button class="popup-close-btn" onclick="closeModal('oauthConfigModal')" title="Close"><i class="fas fa-xmark"></i></button>
+    <h3 id="oauthCfgTitle">Configure App Credentials</h3>
+    <p id="oauthCfgDesc" style="font-size:0.82rem;color:var(--tm);margin-bottom:14px;line-height:1.45">Enter your OAuth Client ID and Client Secret to enable this integration on your device.</p>
+    <label id="oauthIdLabel">Client ID</label>
+    <input id="oauthClientIdInp" type="text" placeholder="Client ID"/>
+    <label id="oauthSecLabel">Client Secret</label>
+    <input id="oauthClientSecInp" type="password" placeholder="Client Secret"/>
+    <div class="mrow">
+      <button onclick="saveOAuthConfig()">Save &amp; Connect</button>
+      <button onclick="closeModal('oauthConfigModal')">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <!-- Keyboard Shortcuts Modal -->
 <div class="overlay" id="cheatModal" onclick="if(event.target===this)closeModal('cheatModal')">
   <div class="modal" style="width:min(600px,94vw); max-width:600px;">
@@ -3209,7 +3226,7 @@ window.addEventListener('DOMContentLoaded',async()=>{
       if ($('sendMailModal') && $('sendMailModal').classList.contains('open')) {
         cancelSend();
       } else {
-        ['cheatModal','profileModal','passModal','voiceEnrolModal'].forEach(id=>{
+        ['cheatModal','profileModal','passModal','voiceEnrolModal','oauthConfigModal'].forEach(id=>{
           const el=$(id); if(el&&el.classList.contains('open')) el.classList.remove('open');
         });
         closeDrawer();
@@ -3822,48 +3839,86 @@ async function loadConnPanel(){
     el.appendChild(d);
   }
 }
+let _pendingOAuthSvc = null;
+function openOAuthConfigModal(svc, u) {
+  _pendingOAuthSvc = { k: svc, u: u };
+  const isGoogle = svc === 'google';
+  $('oauthCfgTitle').textContent = isGoogle ? 'Configure Google OAuth' : 'Configure Spotify OAuth';
+  $('oauthCfgDesc').textContent = isGoogle
+    ? 'Paste your Google Desktop OAuth Client ID & Secret (redirect URI: http://127.0.0.1:8000/auth/callback).'
+    : 'Paste your Spotify App Client ID & Secret (redirect URI: http://127.0.0.1:8000/auth/spotify/callback).';
+  $('oauthClientIdInp').value = '';
+  $('oauthClientSecInp').value = '';
+  $('oauthConfigModal').classList.add('open');
+}
+async function saveOAuthConfig() {
+  if (!_pendingOAuthSvc) return;
+  const cid = $('oauthClientIdInp').value.trim();
+  const csec = $('oauthClientSecInp').value.trim();
+  if (!cid || !csec) return toast('Enter both Client ID and Client Secret', 'error');
+  const body = _pendingOAuthSvc.k === 'google'
+    ? { google_client_id: cid, google_client_secret: csec }
+    : { spotify_client_id: cid, spotify_client_secret: csec };
+  const res = await fetch('/auth/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }).then(r => r.json()).catch(() => ({ status: 'error' }));
+  if (res.status === 'success') {
+    closeModal('oauthConfigModal');
+    toast('Credentials saved!');
+    const next = _pendingOAuthSvc;
+    _pendingOAuthSvc = null;
+    connectService(next.k, next.u);
+  } else {
+    toast('Failed to save credentials', 'error');
+  }
+}
+
 async function connectService(k, u) {
   if (!u) return;
 
-  // If running inside Electron, get the OAuth URL from server as JSON
-  // then open it in the real system browser (Chrome) so the account
-  // picker with saved Google accounts appears correctly.
-  if (window.electronAPI && window.electronAPI.openExternal) {
-    try {
-      // Call the /url variant which returns JSON with the OAuth URL
-      const urlEndpoint = u + '/url';
-      const data = await fetch(urlEndpoint).then(r => r.json());
-      if (data.status === 'success' && data.url) {
+  try {
+    const urlEndpoint = u + '/url';
+    const data = await fetch(urlEndpoint).then(r => r.json());
+    if (data.status === 'success' && data.url) {
+      if (window.electronAPI && window.electronAPI.openExternal) {
         window.electronAPI.openExternal(data.url);
-        toast('Opening in Chrome — choose your account then come back!');
-        // Poll for connection every 1.5s for up to 90s
-        if (_oauthPoll) { clearInterval(_oauthPoll); _oauthPoll = null; }
-        let tries = 0;
-        _oauthPoll = setInterval(async () => {
-          tries++;
-          const s = await fetch('/auth/status/' + k).then(r => r.json()).catch(() => ({ connected: false }));
-          if (s.connected || tries > 60) {
-            if (_oauthPoll) { clearInterval(_oauthPoll); _oauthPoll = null; }
-            if (s.connected) {
-              toast(k.charAt(0).toUpperCase() + k.slice(1) + ' connected! ✓');
-              loadConnPanel();
-              if (k === 'google') {
-                loadRich();
-                setTimeout(() => window.location.reload(), 1000);
-              }
+      } else {
+        window.open(data.url, '_blank');
+      }
+      toast('Opening in browser — choose your account then come back!');
+      if (_oauthPoll) { clearInterval(_oauthPoll); _oauthPoll = null; }
+      let tries = 0;
+      _oauthPoll = setInterval(async () => {
+        tries++;
+        const s = await fetch('/auth/status/' + k).then(r => r.json()).catch(() => ({ connected: false }));
+        if (s.connected || tries > 60) {
+          if (_oauthPoll) { clearInterval(_oauthPoll); _oauthPoll = null; }
+          if (s.connected) {
+            toast(k.charAt(0).toUpperCase() + k.slice(1) + ' connected! ✓');
+            loadConnPanel();
+            if (k === 'google') {
+              loadRich();
+              setTimeout(() => window.location.reload(), 1000);
             }
           }
-        }, 1500);
-        return;
-      }
-    } catch (e) {
-      console.warn('[OAuth] Electron path failed:', e);
-      // Fall through to browser navigation
+        }
+      }, 1500);
+      return;
     }
+    if (data.status === 'error') {
+      if ((data.message || '').toLowerCase().includes('missing')) {
+        openOAuthConfigModal(k, u);
+      } else {
+        toast(data.message || 'Connection failed', 'error');
+      }
+      return;
+    }
+  } catch (e) {
+    console.warn('[OAuth] Error:', e);
+    toast('Could not start OAuth login — make sure WinVoice server is running.', 'error');
   }
-
-  // Fallback: normal browser navigation (non-Electron, or if /url endpoint failed)
-  window.location.href = u;
 }
 async function connectWhatsApp(){
   toast('Opening WhatsApp calibration wizard…');
@@ -3875,9 +3930,10 @@ async function connectWhatsApp(){
     _oauthPoll = setInterval(async()=>{
       attempts++;
       const s = await fetch('/auth/status/whatsapp').then(r=>r.json()).catch(()=>({connected:false}));
-      if(s.connected || attempts > 60){
+      if(s.connected || (!s.calibrating && attempts > 2) || attempts > 95){
         if (_oauthPoll) { clearInterval(_oauthPoll); _oauthPoll = null; }
         if(s.connected){ toast('✅ WhatsApp calibrated!'); loadConnPanel(); }
+        else if(s.error){ toast(s.error, 'error'); }
       }
     }, 1000);
   } else {

@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 datas = [
@@ -7,6 +8,8 @@ datas = [
     ('assets', 'assets'),
     ('hey_win_voice.onnx', '.'),
 ]
+if os.path.exists('.env.oauth'):
+    datas.append(('.env.oauth', '.'))
 datas += collect_data_files('openwakeword')
 datas += collect_data_files('chromadb')
 
@@ -86,6 +89,9 @@ hiddenimports = [
     'win32con',
     'win32process',
     'pywintypes',
+    'scipy.fft',
+    'tkinter',
+    'tkinter.ttk',
 ]
 
 hiddenimports += collect_submodules('uvicorn')

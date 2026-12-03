@@ -1054,6 +1054,9 @@ async def auth_disconnect_spotify():
 # WHATSAPP
 # ═══════════════════════════════════════════════════════════════════════
 
+_wa_cal_state = {"running": False, "error": None}
+
+
 @app.get("/auth/status/whatsapp")
 async def auth_status_whatsapp():
     """
@@ -1064,7 +1067,11 @@ async def auth_status_whatsapp():
     session_file = os.path.join(BASE_DIR, ".ww_session")
     calibration_file = os.path.join(BASE_DIR, ".ww_calibration.json")
     connected = os.path.exists(session_file) and os.path.exists(calibration_file)
-    return {"connected": connected}
+    return {
+        "connected": connected,
+        "calibrating": _wa_cal_state["running"],
+        "error": _wa_cal_state["error"],
+    }
 
 
 @app.post("/auth/whatsapp/connect")
@@ -1075,17 +1082,28 @@ async def auth_connect_whatsapp():
     returns immediately while the GUI wizard opens.
     """
     import threading
+    if _wa_cal_state["running"]:
+        return {"status": "success", "message": "WhatsApp calibration window is already open"}
+
+    _wa_cal_state["running"] = True
+    _wa_cal_state["error"] = None
 
     def _run_calibration():
         try:
             from whatsapp_agent import calibrate_whatsapp, WW_SESSION_FILE
-            # Mark session as started so status flips to connected after calibration
-            with open(WW_SESSION_FILE, "w") as f:
-                f.write("connected")
             result = calibrate_whatsapp()
             print(f"[WhatsApp Calibration] {result}")
+            if "✅" in result:
+                with open(WW_SESSION_FILE, "w", encoding="utf-8") as f:
+                    f.write("connected")
+                _wa_cal_state["error"] = None
+            else:
+                _wa_cal_state["error"] = result
         except Exception as e:
             print(f"[WhatsApp Calibration] Error: {e}")
+            _wa_cal_state["error"] = str(e)
+        finally:
+            _wa_cal_state["running"] = False
 
     threading.Thread(target=_run_calibration, daemon=True).start()
     return {"status": "success", "message": "WhatsApp calibration wizard started"}
@@ -2465,11 +2483,13 @@ async def voice_enroll_record():
 async def voice_enroll_commit():
     import voice_auth
     import asyncio
-    # Commit can also take a moment to compute embeddings
-    success = await asyncio.to_thread(voice_auth.commit_enrollment)
-    if success:
-        return {"status": "success", "message": "Voice profile saved!"}
-    return {"status": "error", "message": "Failed to save profile. Did you record samples?"}
+    try:
+        success = await asyncio.to_thread(voice_auth.commit_enrollment)
+        if success:
+            return {"status": "success", "message": "Voice profile saved!"}
+        return {"status": "error", "message": "Failed to save profile. Did you record samples?"}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
 
 
 @app.post("/voice/enroll/delete")
@@ -2531,7 +2551,66 @@ async def get_notifications():
     _notifications.clear()
     return {"notifications": n}
 
+@app.get("/auth/config")
+async def get_oauth_config():
+    return {
+        "google_configured": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
+        "spotify_configured": bool(SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET),
+    }
+
+
+@app.post("/auth/config")
+async def save_oauth_config(req: Request):
+    global GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET
+    data = await req.json()
+    env_path = os.path.join(BASE_DIR, ".env")
+
+    existing = {}
+    if os.path.isfile(env_path):
+        try:
+            with open(env_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    s = line.strip()
+                    if s and not s.startswith("#") and "=" in s:
+                        k, v = s.split("=", 1)
+                        existing[k.strip()] = v.strip()
+        except Exception:
+            pass
+
+    updates = {
+        "GOOGLE_CLIENT_ID": str(data.get("google_client_id", "")).strip(),
+        "GOOGLE_CLIENT_SECRET": str(data.get("google_client_secret", "")).strip(),
+        "SPOTIFY_CLIENT_ID": str(data.get("spotify_client_id", "")).strip(),
+        "SPOTIFY_CLIENT_SECRET": str(data.get("spotify_client_secret", "")).strip(),
+    }
+    for k, v in updates.items():
+        if v:
+            existing[k] = v
+            os.environ[k] = v
+
+    if updates["GOOGLE_CLIENT_ID"]:
+        GOOGLE_CLIENT_ID = updates["GOOGLE_CLIENT_ID"]
+    if updates["GOOGLE_CLIENT_SECRET"]:
+        GOOGLE_CLIENT_SECRET = updates["GOOGLE_CLIENT_SECRET"]
+    if updates["SPOTIFY_CLIENT_ID"]:
+        SPOTIFY_CLIENT_ID = updates["SPOTIFY_CLIENT_ID"]
+    if updates["SPOTIFY_CLIENT_SECRET"]:
+        SPOTIFY_CLIENT_SECRET = updates["SPOTIFY_CLIENT_SECRET"]
+
+    with open(env_path, "w", encoding="utf-8") as f:
+        for k, v in existing.items():
+            f.write(f"{k}={v}\n")
+
+    return {
+        "status": "success",
+        "google_configured": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
+        "spotify_configured": bool(SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET),
+    }
+
+
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     import uvicorn
 
     uvicorn.run(app, host=APP_HOST, port=APP_PORT)

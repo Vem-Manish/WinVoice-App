@@ -44,13 +44,14 @@ def get_data_path(*parts: str) -> str:
 
 
 def load_app_env() -> None:
-    """Load .env from persistent DATA_DIR, BUNDLE_DIR, or current directory."""
+    """Load .env and optional .env.oauth defaults from DATA_DIR, BUNDLE_DIR, or cwd."""
     try:
         from dotenv import load_dotenv
         for directory in (DATA_DIR, BUNDLE_DIR):
-            env_file = os.path.join(directory, ".env")
-            if os.path.isfile(env_file):
-                load_dotenv(env_file, override=False)
+            for fname in (".env", ".env.oauth"):
+                env_file = os.path.join(directory, fname)
+                if os.path.isfile(env_file):
+                    load_dotenv(env_file, override=False)
         load_dotenv(override=False)
     except Exception:
         pass
