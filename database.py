@@ -33,7 +33,7 @@ def _try_cloud(url: str):
         print("Connected to Cloud Database (Supabase)")
         return eng
     except Exception as e:
-        print(f"[DB] Supabase unavailable ({type(e).__name__}). Falling back to local SQLite.")
+        print(f"[DB] Supabase unavailable ({type(e).__name__}: {e}). Falling back to local SQLite.")
         return None
 
 if DATABASE_URL:

@@ -4102,9 +4102,11 @@ async function loadShortcuts(){
 async function addShortcut(){
   const t=$('scTrig').value.trim(), a=$('scAct').value.trim();
   if(!t||!a){toast('Fill both fields','error');return;}
+  if(!curEmail){toast('Sign in first','error');return;}
   const fd=new FormData(); fd.append('trigger',t); fd.append('action',a); fd.append('email',curEmail);
-  const d=await fetch('/save-shortcut',{method:'POST',body:fd}).then(r=>r.json()).catch(()=>({status:'error'}));
+  const d=await fetch('/save-shortcut',{method:'POST',body:fd}).then(r=>r.json()).catch(()=>({status:'error',message:'Server error'}));
   if(d.status==='success'){ $('scTrig').value=''; $('scAct').value=''; toast('Shortcut saved'); loadShortcuts(); }
+  else { toast(d.message||'Failed to save shortcut','error'); }
 }
 async function deleteShortcut(id){
   const fd=new FormData(); fd.append('shortcut_id',id);

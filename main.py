@@ -526,19 +526,20 @@ async def me(session: Session = Depends(get_db)):
     if not os.path.exists(CURRENT_USER_FILE):
         return {"status": "error", "message": "Not logged in"}
     try:
+        from sqlalchemy import func
         with open(CURRENT_USER_FILE, "r", encoding="utf-8") as f:
             cur = json.load(f)
-        email = cur.get("email", "")
+        email = cur.get("email", "").strip().lower()
         if not email:
             return {"status": "error", "message": "Not logged in"}
-        user = session.query(db.User).filter(db.User.email == email).first()
-        if not user:
-            # Auto-provision user in local DB if session/database was recreated
-            username = cur.get("username", "User")
-            user = db.User(username=username, email=email, hashed_password="")
-            session.add(user)
-            session.commit()
-            session.refresh(user)
+        user = session.query(db.User).filter(func.lower(db.User.email) == email).first()
+        if not user or not (user.hashed_password or "").strip():
+            # Never auto-provision a passwordless account; clear stale local session.
+            try:
+                os.remove(CURRENT_USER_FILE)
+            except Exception:
+                pass
+            return {"status": "error", "message": "Account not found. Please sign in."}
         return {
             "status": "success",
             "email": user.email,
@@ -558,25 +559,35 @@ async def profile_update(
     if not os.path.exists(CURRENT_USER_FILE):
         return {"status": "error", "message": "Not logged in"}
 
+    from sqlalchemy import func
     with open(CURRENT_USER_FILE, "r", encoding="utf-8") as f:
         cur = json.load(f)
 
-    current_email = cur.get("email")
-    user = session.query(db.User).filter(db.User.email == current_email).first()
+    current_email = cur.get("email", "").strip().lower()
+    new_email = email.strip().lower()
+    clean_username = username.strip()
+    if not clean_username or not new_email:
+        return {"status": "error", "message": "Name and email cannot be empty"}
+
+    user = session.query(db.User).filter(func.lower(db.User.email) == current_email).first()
     if not user:
         return {"status": "error", "message": "User not found"}
 
-    if email != current_email:
-        exists = session.query(db.User).filter(db.User.email == email).first()
+    if new_email != user.email.lower():
+        exists = session.query(db.User).filter(func.lower(db.User.email) == new_email).first()
         if exists:
             return {"status": "error", "message": "Email already in use"}
 
-    user.username = username
-    user.email = email
-    session.commit()
+    try:
+        user.username = clean_username
+        user.email = new_email
+        session.commit()
+    except Exception as e:
+        session.rollback()
+        return {"status": "error", "message": f"Profile update failed: {e}"}
 
     with open(CURRENT_USER_FILE, "w", encoding="utf-8") as f:
-        json.dump({"email": email, "username": username}, f)
+        json.dump({"email": user.email, "username": user.username}, f)
 
     return {"status": "success", "message": "Profile updated"}
 
@@ -591,11 +602,12 @@ async def profile_change_password(
     if not os.path.exists(CURRENT_USER_FILE):
         return {"status": "error", "message": "Not logged in"}
 
+    from sqlalchemy import func
     with open(CURRENT_USER_FILE, "r", encoding="utf-8") as f:
         cur = json.load(f)
 
-    email = cur.get("email")
-    user = session.query(db.User).filter(db.User.email == email).first()
+    email = cur.get("email", "").strip().lower()
+    user = session.query(db.User).filter(func.lower(db.User.email) == email).first()
     if not user:
         return {"status": "error", "message": "User not found"}
 
@@ -1145,7 +1157,9 @@ async def auth_disconnect_whatsapp():
 
 @app.get("/get-shortcuts")
 async def get_shortcuts(email: str, session: Session = Depends(get_db)):
-    user = session.query(db.User).filter(db.User.email == email).first()
+    from sqlalchemy import func
+    clean_email = email.strip().lower()
+    user = session.query(db.User).filter(func.lower(db.User.email) == clean_email).first()
     if not user:
         return {"status": "error", "message": "User not found"}
     return {
@@ -1162,11 +1176,13 @@ async def save_shortcut(
         email: str = Form(...),
         session: Session = Depends(get_db),
 ):
-    user = session.query(db.User).filter(db.User.email == email).first()
+    from sqlalchemy import func
+    clean_email = email.strip().lower()
+    user = session.query(db.User).filter(func.lower(db.User.email) == clean_email).first()
     if not user:
         return {"status": "error", "message": "User not found"}
     try:
-        session.add(db.Shortcut(trigger=trigger, action=action, owner_email=email))
+        session.add(db.Shortcut(trigger=trigger.strip(), action=action.strip(), owner_email=user.email))
         session.commit()
         return {"status": "success", "message": "Shortcut saved"}
     except Exception as e:
@@ -1572,8 +1588,12 @@ async def _agent_execute_events(command: str, session: Session, raw: bool = Fals
                             cur = json.load(f)
                         user_email = cur.get("email")
                         if user_email:
-                            match = session.query(db.Shortcut).filter(db.Shortcut.owner_email == user_email,
-                                                                      db.Shortcut.trigger.ilike(query)).first()
+                            from sqlalchemy import func
+                            clean_q = query.strip().rstrip(".!?,;:")
+                            match = session.query(db.Shortcut).filter(
+                                func.lower(db.Shortcut.owner_email) == user_email.strip().lower(),
+                                func.lower(db.Shortcut.trigger).in_([query.strip().lower(), clean_q.lower()]),
+                            ).first()
                             if match:
                                 query = match.action
                                 yield await _emit({"event": "progress", "message": f"Shortcut expanded: {query}"}, raw)
