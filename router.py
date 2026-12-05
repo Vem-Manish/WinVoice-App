@@ -160,8 +160,8 @@ def _fast_match(q: str) -> dict | None:
     # If the sentence has strong piping/chaining language, don't try to fast-match
     _pipeline_signals = [
         r'\b(and then|after that|then also|and also)\b',
-        r'\b(and|then)\b\s+(email|send|save|write|add|text|message|create|schedule|draft|put|check|translate|summariz|extract|find)\b',
-        r'\b(extract|summariz|bullet points?|translate)\b',
+        r'\b(and|then)\b\s+(email|send|save|write|add|text|message|create|schedule|draft|put|check|translate|summari[sz](?:e|ing|ed)?|extract|find)\b',
+        r'\b(extract|summari[sz](?:e|ing|ed)?|bullet points?|translate)\b',
         r'\b(as tasks?|as a task|to my to.?do|to tasks?|to the to.?do)\b',
         r'\b(from the (email|mail|notes|doc|document|sheet|spreadsheet)|in the (doc|sheet|email))\b.*\b(and|then|to|into|create|save|send|email|schedule)\b',
         r'\bwith the (forecast|weather|summary|details|data|info|content|extracted)\b',
@@ -170,10 +170,31 @@ def _fast_match(q: str) -> dict | None:
     if any(re.search(p, t) for p in _pipeline_signals):
         return None
 
-    # Compound independent multi-step splitter (e.g. "open gmail, open youtube, open chatgpt", "open whatsapp open gmail open chatgpt", "open spotify and open youtube", "lock pc, mute")
+    # ── Multi-clause / multi-domain pre-checks (ignore quoted strings & message body) ──
+    _t_check = re.sub(r'["\'][^"\']*["\']', ' ', t)
+    _t_check = re.sub(r'\b(?:saying|with\s+message|with\s+body)\b.*$', '', _t_check).strip()
+
+    def _count_domains(text_seg: str) -> int:
+        _domain_pats = [
+            r'\b(spotify|song|songs|music|track|playlist|album)\b',
+            r'\b(e?mails?|g?mail|inbox)\b',
+            r'\b(cal[ae]nd[ae]r|schedule|agenda|meetings?|events?)\b',
+            r'\bwhatsapp\b',
+            r'\byoutube\b',
+            r'\b(weather|forecast|temperature|rain)\b',
+            r'\b(timers?|alarms?)\b',
+            r'\b(tasks?|to.?dos?|remind me)\b',
+            r'\b(google\s+docs?|google\s+sheets?|spreadsheets?)\b',
+            r'\b(find|locate)\s+(?:the\s+)?file\b',
+            r'\b(lock\s+pc|shut\s?down|restart|reboot|mute|unmute|volume|brightness)\b',
+            r'\b(phone\s+number|contacts?)\b',
+        ]
+        return sum(1 for pat in _domain_pats if re.search(pat, text_seg))
+
+    # Compound independent multi-step splitter (e.g. "open gmail, open youtube, open chatgpt", "open spotify and open youtube", "lock pc, mute")
     compound_pattern = r'\s*(?:[,;]|\b(?:and|then)\b)\s*|(?<=\w)\s+(?=\b(?:open|launch|start|run|close)\s+)'
-    parts = [p.strip() for p in re.split(compound_pattern, t) if p.strip()]
-    if len(parts) >= 2:
+    parts = [p.strip() for p in re.split(compound_pattern, _t_check) if p.strip()]
+    if len(parts) >= 2 and not _t_check.startswith('press '):
         # Ensure none of the subsequent parts have back-references to previous outputs
         has_reference = any(
             re.search(r'\b(it|them|that|the (summary|result|doc|sheet|email|forecast|data|items?|tasks?))\b', p)
@@ -194,6 +215,22 @@ def _fast_match(q: str) -> dict | None:
                     break
             if all_matched and len(all_steps) >= len(parts):
                 return _plan(*all_steps)
+
+        # Compound fast-match could not cover every clause cleanly:
+        # if multiple domains or explicit punctuation/verb clauses exist, NEVER fall through
+        # to a single-domain rule below (which would swallow only one task) — hand off to LLM.
+        if _count_domains(_t_check) >= 2:
+            return None
+        if re.search(r'[,;]|\bthen\b', _t_check) and not re.search(r'\b(weather|forecast|temperature)\b', _t_check):
+            return None
+        _clause_verbs = r'^(?:open|launch|start|play|pause|skip|next|resume|set|send|text|read|check|chek|create|schedule|delete|lock|mute|unmute|type|press|remind|search|show|get|write|add|save|tell|summarize|find)\b'
+        if sum(1 for p in parts if re.search(_clause_verbs, p)) >= 2:
+            return None
+
+    # Even without explicit separators (e.g. missing comma between clauses), never fast-match
+    # when 2+ distinct domains appear in the prompt.
+    if _count_domains(_t_check) >= 2:
+        return None
 
     _complex_signals = [
         r'\band then\b', r'\bafter that\b', r'\bthen\b.*\band\b',
@@ -867,7 +904,7 @@ def _query_references_previous(query: str) -> bool:
     """Returns True if the query contains a back-reference to a previous step's output."""
     q_lower = query.lower()
     for word in _BACKREFERENCE_WORDS:
-        if word in q_lower:
+        if re.search(rf'\b{re.escape(word)}\b', q_lower):
             return True
     return False
 

@@ -298,7 +298,12 @@ class SpotifyAgent:
                 elif action == "play_artist":
                     out = self._play_artist(sp, data.get("artist_name", ""), shuffle_state)
                 elif action == "play_album":
-                    out = self._play_album(sp, data.get("album_name", ""), data.get("artist", ""), shuffle_state)
+                    album_q = data.get("album_name", "")
+                    artist_q = data.get("artist", "")
+                    if "album" not in ql:
+                        out = self._play(sp, f"{album_q} {artist_q}".strip() or q, shuffle_state)
+                    else:
+                        out = self._play_album(sp, album_q, artist_q, shuffle_state)
                 elif action == "play_playlist":
                     out = self._play_playlist(sp, data.get("playlist_name", ""), shuffle_state)
                 elif action == "pause":
@@ -382,6 +387,11 @@ class SpotifyAgent:
             p = playlists[0]
             sp.start_playback(device_id=device_id, context_uri=p["uri"])
             return f"🎵 Now playing playlist — \"{p['name']}\""
+        albums = results.get("albums", {}).get("items", [])
+        if albums:
+            a = albums[0]
+            sp.start_playback(device_id=device_id, context_uri=a["uri"])
+            return f"🎵 Now playing album — \"{a['name']}\""
         return f"❌ Nothing found for \"{query}\" on Spotify."
 
     def _play_artist(self, sp, artist: str, shuffle_state=None) -> str:
@@ -410,7 +420,8 @@ class SpotifyAgent:
         results = sp.search(q=q, type="album", limit=5)
         albums = results.get("albums", {}).get("items", [])
         if not albums:
-            return f"❌ Album \"{album}\" not found."
+            fallback_q = f"{album} {artist}".strip()
+            return self._play(sp, fallback_q, shuffle_state=None)
         a = albums[0]
         sp.start_playback(device_id=device_id, context_uri=a["uri"])
         return f"🎵 Now playing album — \"{a['name']}\""
