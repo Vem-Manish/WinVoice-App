@@ -58,7 +58,6 @@ hiddenimports = [
     'dotenv',
     'tzdata',
     'pytz',
-    'engineio.async_drivers.asgi',
     'sounddevice',
     'soundfile',
     'speech_recognition',
@@ -101,6 +100,10 @@ hiddenimports += collect_submodules('apscheduler')
 hiddenimports += collect_submodules('openwakeword')
 hiddenimports += collect_submodules('chromadb', filter=lambda name: 'server' not in name)
 hiddenimports += collect_submodules('ddgs', filter=lambda name: 'dht' not in name)
+hiddenimports += collect_submodules('spotipy')
+hiddenimports += collect_submodules('googleapiclient')
+hiddenimports += collect_submodules('google_auth_oauthlib')
+datas += collect_data_files('googleapiclient')
 
 a = Analysis(
     ['main.py'],

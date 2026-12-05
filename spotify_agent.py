@@ -139,13 +139,11 @@ def _get_spotify():
 
     try:
         import spotipy
-        from spotipy.oauth2 import SpotifyOAuth
         from app_paths import load_app_env
         load_app_env()
 
         client_id     = os.getenv("SPOTIFY_CLIENT_ID", "")
         client_secret = os.getenv("SPOTIFY_CLIENT_SECRET", "")
-        redirect_uri  = os.getenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8000/auth/spotify/callback")
 
         if not client_id or not client_secret:
             return None, (
@@ -154,7 +152,7 @@ def _get_spotify():
             )
 
         # Read the saved token
-        with open(SPOTIFY_CACHE) as f:
+        with open(SPOTIFY_CACHE, "r", encoding="utf-8") as f:
             token_data = json.load(f)
 
         # Check if token is expired and refresh if needed
@@ -167,23 +165,16 @@ def _get_spotify():
                     "   Please reconnect Spotify from the homepage."
                 )
 
-        # Build spotipy using the token directly (no browser)
-        scope = (
-            "user-modify-playback-state user-read-playback-state "
-            "user-read-currently-playing streaming playlist-read-private "
-            "user-library-read"
-        )
-        auth = SpotifyOAuth(
-            client_id=client_id,
-            client_secret=client_secret,
-            redirect_uri=redirect_uri,
-            scope=scope,
-            cache_path=SPOTIFY_CACHE,
-            open_browser=False,   # ← NEVER open browser
-        )
-        # Inject the token directly into the cache so spotipy reads it
-        auth.cache_handler.save_token_to_cache(token_data)
-        sp = spotipy.Spotify(auth_manager=auth)
+        access_token = token_data.get("access_token", "")
+        if not access_token:
+            return None, (
+                "Spotify token invalid.\n"
+                "   Please reconnect Spotify from the homepage."
+            )
+
+        # Construct client directly with the refreshed bearer token so spotipy
+        # never blocks on interactive stdin prompts in packaged --noconsole builds.
+        sp = spotipy.Spotify(auth=access_token)
         return sp, None
 
     except ImportError:
@@ -218,7 +209,7 @@ def _refresh_token(token_data: dict, client_id: str, client_secret: str) -> dict
         if "refresh_token" in nd:
             token_data["refresh_token"] = nd["refresh_token"]
         # Save refreshed token
-        with open(SPOTIFY_CACHE, "w") as f:
+        with open(SPOTIFY_CACHE, "w", encoding="utf-8") as f:
             json.dump(token_data, f)
         return token_data
     except Exception:
@@ -345,13 +336,18 @@ class SpotifyAgent:
         if d:
             return d
             
-        import os
-        import time
+        import subprocess
         print("   🎵 No active device found. Opening Spotify app...")
-        os.system("start spotify:")
-        
-        # Wait up to 6 seconds for Spotify to open and register with the Web API
-        for _ in range(6):
+        try:
+            os.startfile("spotify:")
+        except OSError:
+            subprocess.Popen(
+                ["cmd", "/c", "start", "", "spotify:"],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            )
+
+        # Wait up to 8 seconds for Spotify to open and register with the Web API
+        for _ in range(8):
             time.sleep(1)
             d = _active_device(sp)
             if d:
