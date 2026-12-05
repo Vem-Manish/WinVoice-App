@@ -114,11 +114,14 @@ async def _generate_and_play(text: str, voice: str = "en-GB-RyanNeural"):
         import edge_tts
         communicate = edge_tts.Communicate(text, voice)
         await communicate.save(temp_file)
-    except ImportError:
-        _safe_print("[TTS] edge-tts not installed — run: pip install edge-tts")
-        return
     except Exception as e:
-        _safe_print(f"[TTS] edge-tts error: {e}")
+        _safe_print(f"[TTS] edge-tts unavailable ({type(e).__name__}); falling back to Windows SAPI.")
+        try:
+            if os.path.exists(temp_file):
+                os.remove(temp_file)
+        except Exception:
+            pass
+        await asyncio.to_thread(_speak_sapi_fallback, text)
         return
 
     if not _ensure_pygame():
@@ -146,6 +149,34 @@ async def _generate_and_play(text: str, voice: str = "en-GB-RyanNeural"):
                 os.remove(temp_file)
         except Exception:
             pass
+
+
+def _speak_sapi_fallback(text: str):
+    """Offline Windows SAPI5 fallback via pyttsx3 when edge-tts is unreachable/403."""
+    try:
+        import pythoncom
+        pythoncom.CoInitialize()
+    except Exception:
+        pythoncom = None
+    try:
+        import pyttsx3
+        with _tts_play_lock:
+            engine = pyttsx3.init()
+            engine.setProperty("rate", 180)
+            engine.say(text)
+            engine.runAndWait()
+            try:
+                engine.stop()
+            except Exception:
+                pass
+    except Exception as e:
+        _safe_print(f"[TTS] SAPI fallback error: {e}")
+    finally:
+        if pythoncom:
+            try:
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
 
 
 def speak(text: str):

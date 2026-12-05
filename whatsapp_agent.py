@@ -92,35 +92,40 @@ def _calibration_process(result_queue: queue.Queue):
         root.title("WinVoice — WhatsApp Calibration")
         root.configure(bg="#08090d")
         root.resizable(False, False)
+        root.overrideredirect(True)
         root.attributes("-topmost", True)
 
-        w, h = 620, 400
+        w, h = 500, 340
         sw = root.winfo_screenwidth()
         sh = root.winfo_screenheight()
         root.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
 
-        # Outer border frame
-        outer = tk.Frame(root, bg="#08090d", highlightbackground="#f59e0b", highlightthickness=2)
+        outer = tk.Frame(root, bg="#08090d", highlightbackground="#f59e0b", highlightthickness=1)
         outer.pack(fill="both", expand=True)
 
-        # Header
-        header = tk.Frame(outer, bg="#0e1018", height=50)
+        header = tk.Frame(outer, bg="#0e1018", height=44)
         header.pack(fill="x", side="top")
         header.pack_propagate(False)
         tk.Label(
-            header, text="WhatsApp Web Calibration",
-            font=("Segoe UI", 12, "bold"), fg="#f59e0b", bg="#0e1018"
-        ).pack(side="left", padx=20)
+            header, text="WinVoice — WhatsApp Calibration",
+            font=("Segoe UI", 10, "bold"), fg="#f59e0b", bg="#0e1018"
+        ).pack(side="left", padx=16)
+        tk.Button(
+            header, text="×", command=root.destroy,
+            font=("Segoe UI", 12, "bold"), fg="#8b95a8", bg="#0e1018",
+            activebackground="#ef4444", activeforeground="#ffffff",
+            relief="flat", bd=0, width=3, cursor="hand2"
+        ).pack(side="right", padx=6)
 
-        # Body
         body = tk.Frame(outer, bg="#08090d")
-        body.pack(fill="both", expand=True, padx=32, pady=24)
+        body.pack(fill="both", expand=True, padx=24, pady=18)
 
         tk.Label(
             body,
-            text="Open WhatsApp Web in Chrome/Edge, then click Start\nand hover your cursor over the WhatsApp search bar.",
-            font=("Segoe UI", 13, "bold"), fg="#f0f2f6", bg="#08090d", justify="center"
-        ).pack(pady=(8, 18))
+            text="Open web.whatsapp.com in your browser, click Start,\nthen hover over the WhatsApp search bar.",
+            font=("Segoe UI", 10, "bold"), fg="#f0f2f6", bg="#08090d",
+            justify="center", wraplength=440
+        ).pack(pady=(6, 14))
 
         cnt_label = tk.Label(body, text="", font=("Segoe UI", 64, "bold"), fg="#f59e0b", bg="#08090d")
         status_label = tk.Label(body, text="", font=("Segoe UI", 11, "italic"), fg="#10b981", bg="#08090d")
@@ -192,6 +197,26 @@ def _load_cal() -> dict | None:
 def _save_cal(x: int, y: int):
     with open(WW_CALIBRATE_FILE, "w") as f:
         json.dump({"search_x": x, "search_y": y}, f, indent=2)
+
+
+def capture_whatsapp_cursor() -> tuple[int, int]:
+    """Capture physical mouse cursor coordinates and persist WhatsApp calibration."""
+    import ctypes
+    if sys.platform == "win32":
+        class _POINT(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+        pt = _POINT()
+        if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+            x, y = int(pt.x), int(pt.y)
+            _save_cal(x, y)
+            print(f"[Calibration] Search bar saved at ({x}, {y})")
+            return x, y
+    import pyautogui
+    pos = pyautogui.position()
+    x, y = int(pos[0]), int(pos[1])
+    _save_cal(x, y)
+    print(f"[Calibration] Search bar saved at ({x}, {y})")
+    return x, y
 
 
 def calibrate_whatsapp() -> str:

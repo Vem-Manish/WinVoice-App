@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>WinVoice — WhatsApp Calibration</title>
+<style>
+  :root {
+    --bg: #08090d;
+    --bg-2: #0e1018;
+    --bg-3: #141720;
+    --bdr: rgba(255, 255, 255, 0.08);
+    --ac: #f59e0b;
+    --ac-soft: rgba(245, 158, 11, 0.11);
+    --gr: #10b981;
+    --t: #f0f2f6;
+    --tm: #8b95a8;
+    --rd: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: transparent;
+    font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: var(--t);
+    overflow: hidden;
+    user-select: none;
+  }
+  .shell {
+    width: 100%; height: 100%;
+    background:
+      radial-gradient(ellipse at 50% 0%, rgba(245, 158, 11, 0.07) 0%, transparent 58%),
+      linear-gradient(180deg, #0a0c12 0%, #050608 100%);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+  }
+  .titlebar {
+    height: 46px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px 0 16px;
+    background: rgba(10, 12, 18, 0.96);
+    border-bottom: 1px solid var(--bdr);
+    -webkit-app-region: drag;
+  }
+  .tb-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .tb-logo-wrap {
+    width: 24px; height: 24px;
+    border-radius: 50%;
+    overflow: hidden;
+    flex-shrink: 0;
+    box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);
+    background: #08090d;
+  }
+  .tb-logo {
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scale(1.06);
+  }
+  .tb-name { font-size: 13.5px; font-weight: 700; color: var(--t); }
+  .tb-tag {
+    font-family: 'JetBrains Mono', 'Consolas', monospace;
+    font-size: 10px; font-weight: 600; letter-spacing: 0.7px;
+    color: var(--ac); background: var(--ac-soft);
+    border: 1px solid rgba(245, 158, 11, 0.22);
+    padding: 2px 7px; border-radius: 4px; text-transform: uppercase;
+  }
+  .tb-close {
+    -webkit-app-region: no-drag;
+    width: 28px; height: 28px; border-radius: 6px;
+    border: 1px solid var(--bdr); background: rgba(255, 255, 255, 0.04);
+    color: var(--tm); font-size: 15px; line-height: 1;
+    display: grid; place-items: center; cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .tb-close:hover { background: var(--rd); border-color: var(--rd); color: #fff; }
+
+  .body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 20px 22px 20px;
+    gap: 14px;
+  }
+  .intro h1 {
+    font-size: 15px; font-weight: 600; color: var(--t); letter-spacing: -0.2px;
+  }
+  .steps {
+    background: var(--bg-2);
+    border: 1px solid var(--bdr);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--tm);
+    line-height: 1.45;
+  }
+  .steps b { color: var(--t); font-weight: 600; }
+
+  .timer-box {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-2);
+    border: 1px solid var(--bdr);
+    border-radius: 10px;
+    padding: 12px;
+    min-height: 88px;
+  }
+  .count {
+    font-family: 'JetBrains Mono', 'Consolas', monospace;
+    font-size: 40px;
+    font-weight: 800;
+    color: var(--ac);
+    line-height: 1;
+    display: none;
+  }
+  .count.urgent { color: var(--gr); }
+  .hint {
+    font-size: 12px;
+    color: var(--tm);
+    text-align: center;
+  }
+  .hint.ok  { color: var(--gr); font-weight: 600; }
+  .hint.err { color: var(--rd); font-weight: 600; }
+
+  .btn-start {
+    width: 100%;
+    height: 38px;
+    border-radius: 8px;
+    border: none;
+    background: var(--ac);
+    color: #08090d;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+  .btn-start:hover { background: #fbbf24; }
+  .btn-start:disabled { opacity: 0.5; cursor: default; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="titlebar">
+    <div class="tb-brand">
+      <div class="tb-logo-wrap"><img src="assets/logo.png" alt="WinVoice" class="tb-logo" /></div>
+      <span class="tb-name">WinVoice</span>
+      <span class="tb-tag">WhatsApp</span>
+    </div>
+    <button class="tb-close" id="closeBtn" title="Close">&times;</button>
+  </div>
+
+  <div class="body">
+    <div class="intro">
+      <h1>Calibrate WhatsApp Web search bar</h1>
+    </div>
+
+    <div class="steps">
+      <div>1. Open <b>web.whatsapp.com</b> in Chrome or Edge and sign in.</div>
+      <div>2. Click <b>Start Countdown</b> below, then place your cursor directly inside the WhatsApp <b>Search bar</b> before the timer hits 0.</div>
+    </div>
+
+    <div class="timer-box">
+      <div class="count" id="countEl">10</div>
+      <div class="hint" id="hintEl">Ready when you are</div>
+    </div>
+
+    <button class="btn-start" id="startBtn">Start 10s Countdown</button>
+  </div>
+</div>
+
+<script>
+  const countEl = document.getElementById('countEl');
+  const hintEl  = document.getElementById('hintEl');
+  const startBtn = document.getElementById('startBtn');
+  let timer = null;
+
+  document.getElementById('closeBtn').addEventListener('click', () => {
+    if (timer) clearInterval(timer);
+    window.calAPI.close();
+  });
+
+  startBtn.addEventListener('click', () => {
+    startBtn.disabled = true;
+    startBtn.style.display = 'none';
+    let sec = 10;
+    countEl.style.display = 'block';
+    countEl.classList.remove('urgent');
+    countEl.textContent = String(sec);
+    hintEl.className = 'hint';
+    hintEl.textContent = 'Hover cursor over WhatsApp search bar…';
+
+    timer = setInterval(async () => {
+      sec -= 1;
+      if (sec <= 0) {
+        clearInterval(timer);
+        timer = null;
+        countEl.classList.add('urgent');
+        countEl.textContent = '✓';
+        hintEl.textContent = 'Capturing position…';
+        try {
+          const res = await window.calAPI.capture();
+          if (res && res.status === 'success') {
+            hintEl.className = 'hint ok';
+            hintEl.textContent = `Locked at (${res.x}, ${res.y}) — Saved!`;
+            setTimeout(() => window.calAPI.close(), 1000);
+          } else {
+            throw new Error((res && res.message) || 'Capture failed');
+          }
+        } catch (err) {
+          countEl.style.display = 'none';
+          hintEl.className = 'hint err';
+          hintEl.textContent = err.message || 'Could not capture cursor position';
+          startBtn.style.display = 'block';
+          startBtn.disabled = false;
+          startBtn.textContent = 'Retry';
+        }
+        return;
+      }
+      countEl.textContent = String(sec);
+      if (sec <= 5) countEl.classList.add('urgent');
+    }, 1000);
+  });
+</script>
+</body>
+</html>

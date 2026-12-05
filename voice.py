@@ -185,69 +185,138 @@ def clean_speech_text(text: str) -> str:
 def listen() -> str:
     """
     Record from mic and transcribe.
-    Returns cleaned English text, or empty string on failure/silence/hallucination.
-    Priority: Google STT (online) → Whisper (offline fallback) → empty string.
+    Shares WakeWordListener's single PyAudio stream when active (avoiding PortAudio
+    dual-stream driver crashes on Windows), honors /speech/stop within <80ms, and
+    updates _current_audio_level live for UI waveform animation.
     """
     global _current_audio_level
     _stop_event.clear()
     _listening_flag.set()
 
     try:
+        import time
+        import queue
+        from collections import deque
+        import numpy as np
         import speech_recognition as sr
+        import voice_auth
+
+        RATE = 16000
+        CHUNK = 1280  # 80ms frame
         r = _get_recognizer()
+        # Convert SpeechRecognition's energy_threshold (calibrated on int16 amplitude) to RMS threshold
+        rms_thresh = max(140.0, min(2500.0, float(getattr(r, "energy_threshold", 300.0))))
 
-        with sr.Microphone() as source:
-            # We do not call adjust_for_ambient_noise here to avoid clipping
-            # the opening syllable (e.g. 'Text' becoming 'Next'). Calibration is
-            # handled at startup by calibrate().
-            audio = None
-            try:
-                audio = r.listen(source, timeout=10, phrase_time_limit=20)
-            except sr.WaitTimeoutError:
-                return ""
+        frames = []
+        pre_roll = deque(maxlen=5)  # 0.4s pre-roll so leading words aren't clipped
+        speech_started = False
+        silent_chunks = 0
+        max_wait_chunks = int(8.0 / 0.08)    # wait up to 8s for voice onset
+        max_phrase_chunks = int(16.0 / 0.08) # cap utterance at 16s
+        silence_stop_chunks = 12             # ~0.96s trailing silence ends phrase
 
-            if _stop_event.is_set() or audio is None:
-                return ""
+        use_shared = voice_auth.is_listener_active()
+        stt_q = voice_auth.start_stt_capture() if use_shared else None
 
-            # Explicit Whisper override if configured in env
-            if os.getenv("VOICE_STT_ENGINE", "google").lower() == "whisper" and _whisper_available():
-                text = _transcribe_whisper(audio)
-                if text and not _is_garbage(text):
-                    cleaned = clean_speech_text(text)
-                    print(f"[Voice/Whisper (override)] '{cleaned}'")
-                    return cleaned
+        pa = None
+        stream = None
+        if not use_shared:
+            import pyaudio
+            pa = pyaudio.PyAudio()
+            stream = pa.open(format=pyaudio.paInt16, channels=1, rate=RATE, input=True, frames_per_buffer=CHUNK)
 
-            # ── 1. Google Online Speech Recognition (Primary) ───────────
-            # Try Google Speech Recognition online first.
-            # en-IN handles Indian names/phonetics accurately (e.g. "Manish"),
-            # and en-US serves as fallback if en-IN raises UnknownValueError.
-            for lang in ("en-IN", "en-US"):
-                try:
-                    text = r.recognize_google(audio, language=lang)
-                    if text and not _is_garbage(text):
-                        cleaned = clean_speech_text(text)
-                        print(f"[Voice/Google {lang}] '{cleaned}'")
-                        return cleaned
-                except sr.UnknownValueError:
-                    continue
-                except sr.RequestError as e:
-                    print(f"[Voice] Google STT network error ({lang}): {e}")
-                    break  # Network is down; drop through to offline Whisper fallback
-
-            # ── 2. Whisper (Offline Fallback) ───────────────────────────
-            if _whisper_available():
-                print("[Voice] Google STT unavailable, attempting local Whisper fallback...")
-                text = _transcribe_whisper(audio)
-                if text and not _is_garbage(text):
-                    cleaned = clean_speech_text(text)
-                    print(f"[Voice/Whisper fallback] '{cleaned}'")
-                    return cleaned
-                if text:
-                    print(f"[Voice/Whisper] Garbage detected ('{text[:40]}')")
+        try:
+            chunk_idx = 0
+            while not _stop_event.is_set():
+                if use_shared:
+                    try:
+                        raw = stt_q.get(timeout=0.2)
+                    except queue.Empty:
+                        if not voice_auth.is_listener_active():
+                            break
+                        chunk_idx += 1
+                        if chunk_idx >= max_wait_chunks and not speech_started:
+                            break
+                        continue
                 else:
-                    print("[Voice/Whisper] Empty result")
+                    raw = stream.read(CHUNK, exception_on_overflow=False)
 
+                chunk_idx += 1
+                pcm_np = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+                rms = float(np.sqrt(np.mean(pcm_np ** 2))) if pcm_np.size else 0.0
+                with _level_lock:
+                    _current_audio_level = min(1.0, rms / 4500.0)
+
+                if not speech_started:
+                    pre_roll.append(raw)
+                    if rms >= rms_thresh:
+                        speech_started = True
+                        frames.extend(pre_roll)
+                        silent_chunks = 0
+                    elif chunk_idx >= max_wait_chunks:
+                        break
+                else:
+                    frames.append(raw)
+                    if rms < rms_thresh * 0.75:
+                        silent_chunks += 1
+                    else:
+                        silent_chunks = 0
+
+                    if silent_chunks >= silence_stop_chunks or len(frames) >= max_phrase_chunks:
+                        break
+        finally:
+            if use_shared:
+                voice_auth.stop_stt_capture()
+            if stream:
+                try:
+                    stream.stop_stream()
+                    stream.close()
+                except Exception:
+                    pass
+            if pa:
+                try:
+                    pa.terminate()
+                except Exception:
+                    pass
+
+        if _stop_event.is_set() or not frames or not speech_started:
             return ""
+
+        pcm_bytes = b"".join(frames)
+        audio = sr.AudioData(pcm_bytes, RATE, 2)
+
+        # Explicit Whisper override if configured in env
+        if os.getenv("VOICE_STT_ENGINE", "google").lower() == "whisper" and _whisper_available():
+            text = _transcribe_whisper(audio)
+            if text and not _is_garbage(text):
+                cleaned = clean_speech_text(text)
+                print(f"[Voice/Whisper (override)] '{cleaned}'")
+                return cleaned
+
+        # 1. Google Online Speech Recognition (Primary)
+        for lang in ("en-IN", "en-US"):
+            try:
+                text = r.recognize_google(audio, language=lang)
+                if text and not _is_garbage(text):
+                    cleaned = clean_speech_text(text)
+                    print(f"[Voice/Google {lang}] '{cleaned}'")
+                    return cleaned
+            except sr.UnknownValueError:
+                continue
+            except sr.RequestError as e:
+                print(f"[Voice] Google STT network error ({lang}): {e}")
+                break
+
+        # 2. Whisper (Offline Fallback)
+        if _whisper_available():
+            print("[Voice] Google STT unavailable, attempting local Whisper fallback...")
+            text = _transcribe_whisper(audio)
+            if text and not _is_garbage(text):
+                cleaned = clean_speech_text(text)
+                print(f"[Voice/Whisper fallback] '{cleaned}'")
+                return cleaned
+
+        return ""
 
     except ImportError as e:
         print(f"[Voice] Missing dependency: {e}")

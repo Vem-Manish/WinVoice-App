@@ -3356,14 +3356,16 @@ async function startVoice(){
   isListening=true; voiceAbort=false; lsid++;
   const sid=lsid; setOrbState('listening'); toast('Listening.'); playSound('wake');
   try{
-    const d=await fetch('/speech-to-text',{method:'POST'}).then(r=>r.json());
+    const res = await fetch('/speech-to-text',{method:'POST'});
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
     if(sid!==lsid||voiceAbort) return;
     setOrbState('processing');
     if(d.status==='success'&&d.text?.trim()){
       const txt=d.text.trim(); $('cmdIn').value=txt; $('cmdInP').value=txt;
       await executeCommand(txt,'Voice');
     }else toast(d.message||'No speech detected','error');
-  }catch(err){ if(sid===lsid) toast('Speech error','error'); }
+  }catch(err){ if(sid===lsid) toast('Speech error — check mic or server','error'); }
   finally{ if(sid===lsid){ isListening=false; setOrbState('ready'); } }
 }
 async function stopVoice(){ if(!isListening) return; voiceAbort=true; lsid++; isListening=false; setOrbState('ready'); try{await fetch('/speech/stop',{method:'POST'});}catch{} }
@@ -3396,6 +3398,7 @@ async function executeCommand(cmd, prefix='You'){
   let processChain = [];
   try{
     const res=await fetch('/agent/execute',{method:'POST',body:fd,headers:{'Accept':'text/event-stream'}});
+    if(!res.ok || !res.body) throw new Error('HTTP ' + res.status);
     const reader=res.body.getReader();
     const decoder=new TextDecoder();
     let buf='';
@@ -3441,6 +3444,7 @@ async function executeCommand(cmd, prefix='You'){
         }else if(ev.event==='result'){
           addWvMsg(ev.message||'Done');
         }else if(ev.event==='confirmation'){
+          try { await reader.cancel(); } catch {}
           isProcessing=false; openSendModal(ev.pending); setOrbState('ready'); return;
         }else if(ev.event==='error'){
           addWvMsg(ev.message||'Something went wrong',true);
@@ -3579,7 +3583,7 @@ function cancelSend() {
   pendingSendPayload = null;
   addWvMsg('❌ Send cancelled by user.', true);
   toast('Send cancelled', 'error');
-  if (isListening) startVoice(); // stop listening
+  if (isListening) stopVoice();
 }
 
 async function confirmSend(){
@@ -3921,6 +3925,22 @@ async function connectService(k, u) {
   }
 }
 async function connectWhatsApp(){
+  if (window.electronAPI && window.electronAPI.openWhatsAppCalibration) {
+    window.electronAPI.openWhatsAppCalibration();
+    toast('WhatsApp calibration opened — follow the popup');
+    if (_oauthPoll) { clearInterval(_oauthPoll); _oauthPoll = null; }
+    let attempts = 0;
+    _oauthPoll = setInterval(async()=>{
+      attempts++;
+      const s = await fetch('/auth/status/whatsapp').then(r=>r.json()).catch(()=>({connected:false}));
+      if(s.connected || attempts > 120){
+        if (_oauthPoll) { clearInterval(_oauthPoll); _oauthPoll = null; }
+        if(s.connected){ toast('✅ WhatsApp calibrated!'); loadConnPanel(); }
+      }
+    }, 1000);
+    return;
+  }
+
   toast('Opening WhatsApp calibration wizard…');
   const d = await fetch('/auth/whatsapp/connect', {method:'POST'}).then(r=>r.json()).catch(()=>({status:'error'}));
   if(d.status==='success'){

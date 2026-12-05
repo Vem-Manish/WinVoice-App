@@ -49,10 +49,25 @@ const EXTERNAL_DOMAINS = [
   'calendar.google.com',
 ];
 
-let win, tray, backendProcess;
+let win, tray, backendProcess, calWin;
 let isPopup  = true;
 let winReady = false;
 let isQuitting = false;
+let _backendStartedOnce = false;
+let _backendRestartTimes = [];
+let _backendLogStream = null;
+
+function _logBackend(line) {
+  try {
+    if (!_backendLogStream) {
+      const logDir = path.join(process.env.APPDATA || app.getPath('userData'), 'WinVoice');
+      fs.mkdirSync(logDir, { recursive: true });
+      const logPath = path.join(logDir, 'backend.log');
+      _backendLogStream = fs.createWriteStream(logPath, { flags: 'w' });
+    }
+    _backendLogStream.write(line);
+  } catch (_) {}
+}
 
 const POPUP_W = 400,  POPUP_H = 580;
 const FULL_W  = 1280, FULL_H  = 820;
@@ -193,13 +208,34 @@ function startBackend() {
   });
 
   backendProcess._lastErr = '';
-  backendProcess.stdout.on('data', d => process.stdout.write(`[FastAPI] ${d}`));
+  backendProcess.stdout.on('data', d => {
+    const s = d.toString();
+    process.stdout.write(`[FastAPI] ${s}`);
+    _logBackend(`[OUT] ${s}`);
+  });
   backendProcess.stderr.on('data', d => {
     const s = d.toString();
     process.stderr.write(`[FastAPI ERR] ${s}`);
+    _logBackend(`[ERR] ${s}`);
     backendProcess._lastErr = (backendProcess._lastErr + s).slice(-1500);
   });
-  backendProcess.on('exit', code => console.log(`[FastAPI] exited with code ${code}`));
+  backendProcess.on('exit', code => {
+    console.log(`[FastAPI] exited with code ${code}`);
+    _logBackend(`[EXIT] code=${code} at ${new Date().toISOString()}\n`);
+    if (isQuitting || !_backendStartedOnce) return;
+    const now = Date.now();
+    _backendRestartTimes = _backendRestartTimes.filter(t => now - t < 60000);
+    if (_backendRestartTimes.length < 5) {
+      _backendRestartTimes.push(now);
+      console.warn('[FastAPI] Backend stopped unexpectedly — auto-restarting in 1.5s...');
+      setTimeout(async () => {
+        if (isQuitting) return;
+        if (!(await _checkBackendUp())) {
+          startBackend();
+        }
+      }, 1500);
+    }
+  });
   return backendProcess;
 }
 
@@ -212,6 +248,7 @@ async function startBackendAndWait(timeoutMs = 45000) {
       throw new Error(`WinVoice backend failed to start (code ${proc.exitCode})${tail ? ': ' + tail : ''}`);
     }
     if (await _checkBackendUp()) {
+      _backendStartedOnce = true;
       return true;
     }
     await new Promise(r => setTimeout(r, 400));
@@ -504,6 +541,37 @@ function startNotificationPolling() {
   }, 1000);
 }
 
+function openWhatsAppCalibrationWindow() {
+  if (calWin && !calWin.isDestroyed()) {
+    calWin.show();
+    calWin.focus();
+    return;
+  }
+  calWin = new BrowserWindow({
+    icon: ensureIcon(),
+    width: 440,
+    height: 365,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    resizable: false,
+    center: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'calibrate_preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  calWin.loadFile(path.join(__dirname, 'calibrate.html'));
+  calWin.once('ready-to-show', () => {
+    calWin.show();
+    calWin.focus();
+  });
+  calWin.on('closed', () => { calWin = null; });
+}
+
 function registerIPC() {
   ipcMain.on('shell:popup',  () => setPopupMode());
   ipcMain.on('shell:full',   () => setFullMode());
@@ -514,6 +582,24 @@ function registerIPC() {
     console.log('[IPC] Opening externally:', url);
     shell.openExternal(url).catch(e => console.warn('[IPC] openExternal error:', e));
   });
+  ipcMain.on('whatsapp:calibrate', () => openWhatsAppCalibrationWindow());
+  ipcMain.on('cal:close', () => { if (calWin && !calWin.isDestroyed()) calWin.close(); });
+  ipcMain.handle('cal:capture', () => new Promise((resolve) => {
+    const req = http.request(
+      { host: APP_HOST, port: APP_PORT, path: '/auth/whatsapp/capture', method: 'POST', timeout: 5000 },
+      (res) => {
+        let body = '';
+        res.on('data', c => body += c);
+        res.on('end', () => {
+          try { resolve(JSON.parse(body)); }
+          catch (_) { resolve({ status: 'error', message: 'Invalid backend response' }); }
+        });
+      }
+    );
+    req.on('timeout', () => { req.destroy(); resolve({ status: 'error', message: 'Backend timed out' }); });
+    req.on('error', err => resolve({ status: 'error', message: err.message }));
+    req.end();
+  }));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -531,6 +617,7 @@ function quitAll() {
       try { backendProcess.kill(); } catch (_) {}
     }
   }
+  if (calWin && !calWin.isDestroyed()) { try { calWin.destroy(); } catch (_) {} }
   if (tray) { try { tray.destroy(); } catch (_) {} }
   app.exit(0);
 }
@@ -549,6 +636,7 @@ app.whenReady().then(async () => {
   const check = await setupManager.quickCheckReady();
   if (check.ready) {
     console.log('[Boot] Ollama & required model already ready.');
+    _backendStartedOnce = true;
     startBackend();
   } else {
     console.log('[Boot] First-time setup required — opening Setup Wizard…');

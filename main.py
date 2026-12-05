@@ -269,7 +269,7 @@ AGENT_MAP = {
 
 GOOGLE_REQUIRED = {
     "GMAIL_TASK", "CALENDAR_TASK", "TASKS_TASK", "DOCS_TASK",
-    "SHEETS_TASK", "CONTACTS_TASK", "WHATSAPP_TASK",
+    "SHEETS_TASK", "CONTACTS_TASK",
 }
 
 _stateless_agents: dict = {}
@@ -301,6 +301,7 @@ def _get_agents() -> dict:
             from general_agent import GeneralAgent
             from memory_agent import MemoryAgent
             from files_agent import FilesAgent
+            from whatsapp_agent import WhatsAppAgent
             _stateless_agents = {
                 "weather": WeatherAgent(),
                 "timer": TimerAgent(),
@@ -309,6 +310,7 @@ def _get_agents() -> dict:
                 "general": GeneralAgent(),
                 "memory": MemoryAgent(),
                 "files": FilesAgent(),
+                "whatsapp": WhatsAppAgent(),
             }
         except Exception as e:
             print(f"[Agents] Stateless init error: {e}")
@@ -1107,6 +1109,21 @@ async def auth_connect_whatsapp():
 
     threading.Thread(target=_run_calibration, daemon=True).start()
     return {"status": "success", "message": "WhatsApp calibration wizard started"}
+
+
+@app.post("/auth/whatsapp/capture")
+async def auth_capture_whatsapp():
+    """Capture current cursor coordinates directly (used by Electron calibration window)."""
+    try:
+        from whatsapp_agent import capture_whatsapp_cursor, WW_SESSION_FILE
+        x, y = await asyncio.to_thread(capture_whatsapp_cursor)
+        with open(WW_SESSION_FILE, "w", encoding="utf-8") as f:
+            f.write("connected")
+        _wa_cal_state["running"] = False
+        _wa_cal_state["error"] = None
+        return {"status": "success", "x": x, "y": y}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
 
 
 @app.post("/auth/disconnect/whatsapp")

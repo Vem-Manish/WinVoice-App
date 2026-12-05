@@ -12,6 +12,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ── Open a URL in the system default browser (Chrome, Edge, etc.) ──
   openExternal: (url) => ipcRenderer.send('open:external', url),
 
+  // ── Native WinVoice calibration window ─────────────────────────────
+  openWhatsAppCalibration: () => ipcRenderer.send('whatsapp:calibrate'),
+
   // ── Inbound events from main process ───────────────────────────────
   // BUG-11: removeAllListeners before .on() prevents duplicate handler accumulation
   onWakeWord: (cb) => {

@@ -2,9 +2,13 @@
 voice_auth.py — Wake-word detection and Speaker Verification for WinVoice.
 Uses openwakeword ONNX model for "Hey WinVoice" and lightweight pure NumPy/SciPy
 MFCC acoustic embeddings for local Speaker Verification (~15ms, no PyTorch bloat).
+
+Also shares its single PyAudio microphone stream with voice.py STT capture
+so Windows audio drivers (Realtek/Intel SST) never crash from competing input streams.
 """
 
 import os
+import queue
 import time
 import threading
 from collections import deque
@@ -22,27 +26,56 @@ PROFILE_FILE = BASE_DIR / ".voice_profile.npy"
 # ── Config ─────────────────────────────────────────────────────────────
 WAKE_THRESHOLD = float(os.getenv("WAKE_THRESHOLD", "0.05"))
 _raw_verify_th = float(os.getenv("VERIFY_THRESHOLD", "0.82"))
-# Legacy .env.example shipped 0.200 for SpeechBrain ECAPA; adjust cleanly for MFCC cosine similarity
 VERIFY_THRESHOLD = _raw_verify_th if _raw_verify_th >= 0.50 else 0.82
 WAKE_WORD = "Hey WinVoice"
 
 # ── Audio constants ────────────────────────────────────────────────────
-FORMAT   = 8       # pyaudio.paInt16 = 8  (avoids importing pyaudio at module level)
+FORMAT   = 8       # pyaudio.paInt16 = 8
 CHANNELS = 1
 RATE     = 16000
 CHUNK    = 1280    # 80ms — required frame size for openwakeword
 
-# ── Enrollment state ───────────────────────────────────────────────────
+# ── Enrollment & STT shared stream state ───────────────────────────────
 is_enrolling: bool     = False
 temp_enroll_wavs: list = []
-_enroll_buffer: list   = []  # Filled by the listener thread during enrollment
+_enroll_buffer: list   = []
+
+_stt_capturing: bool   = False
+_stt_queue: "queue.Queue[bytes]" = queue.Queue(maxsize=400)
+_listener_active: bool = False
 
 # ── Lazy singletons ────────────────────────────────────────────────────
-_oww         = None
-_oww_lock    = threading.Lock()
-_model_key   = None
-_profile_emb = None
+_oww          = None
+_oww_lock     = threading.Lock()
+_model_key    = None
+_profile_emb  = None
 _mel_fb_cache = None
+
+
+def is_listener_active() -> bool:
+    return _listener_active
+
+
+def start_stt_capture() -> "queue.Queue[bytes]":
+    """Drain stale audio and route live 80ms PCM frames to the STT queue."""
+    global _stt_capturing
+    while not _stt_queue.empty():
+        try:
+            _stt_queue.get_nowait()
+        except queue.Empty:
+            break
+    _stt_capturing = True
+    return _stt_queue
+
+
+def stop_stt_capture() -> None:
+    global _stt_capturing
+    _stt_capturing = False
+    while not _stt_queue.empty():
+        try:
+            _stt_queue.get_nowait()
+        except queue.Empty:
+            break
 
 
 def _get_oww():
@@ -94,7 +127,6 @@ def _extract_embedding(pcm_bytes: bytes):
     if pcm.size < 800:
         raise ValueError("Audio sample too short.")
 
-    # Pre-emphasis + framing (25ms frame, 10ms hop)
     y = np.append(pcm[0], pcm[1:] - 0.97 * pcm[:-1]).astype(np.float32)
     n_fft = 512
     hop = 160
@@ -102,7 +134,6 @@ def _extract_embedding(pcm_bytes: bytes):
         y = np.pad(y, (0, n_fft - len(y)))
     frames = np.lib.stride_tricks.sliding_window_view(y, n_fft)[::hop]
 
-    # Voice-activity energy gate: retain active speech frames when available
     rms = np.sqrt(np.mean(frames ** 2, axis=1))
     peak = float(np.max(rms)) if rms.size else 0.0
     if peak < 0.002:
@@ -116,7 +147,7 @@ def _extract_embedding(pcm_bytes: bytes):
     fb = _get_mel_filterbank(RATE, n_fft, 40)
     log_mel = np.log(np.maximum(power @ fb.T, 1e-9))
 
-    mfcc = dct(log_mel, type=2, axis=1, norm="ortho")[:, 1:30].T  # 29 coeffs (skip c0 loudness)
+    mfcc = dct(log_mel, type=2, axis=1, norm="ortho")[:, 1:30].T
     if mfcc.shape[1] < 3:
         mfcc = np.pad(mfcc, ((0, 0), (0, 3 - mfcc.shape[1])), mode="edge")
     d1 = np.gradient(mfcc, axis=1)
@@ -273,6 +304,7 @@ class WakeWordListener:
         self._running = False
 
     def _run(self):
+        global _listener_active
         import numpy as np
         import pyaudio
         oww, model_key, err = _get_oww()
@@ -289,6 +321,7 @@ class WakeWordListener:
             pa.terminate()
             return
 
+        _listener_active = True
         print(f"[WakeWord] Listening for '{WAKE_WORD}'… (threshold={WAKE_THRESHOLD})")
 
         RING_CHUNKS = int((RATE * 2.5) / CHUNK)
@@ -296,10 +329,26 @@ class WakeWordListener:
 
         try:
             while self._running:
-                raw = stream.read(CHUNK, exception_on_overflow=False)
+                try:
+                    raw = stream.read(CHUNK, exception_on_overflow=False)
+                except Exception as read_err:
+                    print(f"[WakeWord] Stream read glitch: {read_err}")
+                    time.sleep(0.1)
+                    continue
 
                 if is_enrolling:
                     _enroll_buffer.append(raw)
+                    continue
+
+                if _stt_capturing:
+                    try:
+                        _stt_queue.put_nowait(raw)
+                    except queue.Full:
+                        try:
+                            _stt_queue.get_nowait()
+                            _stt_queue.put_nowait(raw)
+                        except Exception:
+                            pass
                     continue
 
                 audio_buffer.append(raw)
@@ -334,7 +383,14 @@ class WakeWordListener:
                     time.sleep(1.5)
                     audio_buffer.clear()
         finally:
+            _listener_active = False
             if stream:
-                stream.stop_stream()
-                stream.close()
-            pa.terminate()
+                try:
+                    stream.stop_stream()
+                    stream.close()
+                except Exception:
+                    pass
+            try:
+                pa.terminate()
+            except Exception:
+                pass

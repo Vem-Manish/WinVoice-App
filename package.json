@@ -26,6 +26,8 @@
       "setup_manager.js",
       "setup_preload.js",
       "setup.html",
+      "calibrate.html",
+      "calibrate_preload.js",
       "package.json",
       "static/**/*",
       "assets/**/*",
