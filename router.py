@@ -175,6 +175,11 @@ def _fast_match(q: str) -> dict | None:
     _t_check = re.sub(r'\b(?:saying|with\s+message|with\s+body)\b.*$', '', _t_check).strip()
 
     def _count_domains(text_seg: str) -> int:
+        _sys_pat = (
+            r'\b(lock\s+pc|shut\s?down|restart|reboot|brightness)\b'
+            if re.search(r'\bspotify\b', text_seg)
+            else r'\b(lock\s+pc|shut\s?down|restart|reboot|mute|unmute|volume|brightness)\b'
+        )
         _domain_pats = [
             r'\b(spotify|song|songs|music|track|playlist|album)\b',
             r'\b(e?mails?|g?mail|inbox)\b',
@@ -186,7 +191,7 @@ def _fast_match(q: str) -> dict | None:
             r'\b(tasks?|to.?dos?|remind me)\b',
             r'\b(google\s+docs?|google\s+sheets?|spreadsheets?)\b',
             r'\b(find|locate)\s+(?:the\s+)?file\b',
-            r'\b(lock\s+pc|shut\s?down|restart|reboot|mute|unmute|volume|brightness)\b',
+            _sys_pat,
             r'\b(phone\s+number|contacts?)\b',
         ]
         return sum(1 for pat in _domain_pats if re.search(pat, text_seg))
@@ -276,19 +281,20 @@ def _fast_match(q: str) -> dict | None:
        not any(w in t for w in ("song", "music", "playlist", "track", "timer", "alarm")):
         return _plan(_step("NATIVE", command="SLEEP", query=t))
 
-    # Volume
-    if m := re.search(r'\b(set|change|turn|put)\b.*\bvolume\b.*\bto\b\s*(\d+)|volume\b.*\bto\b\s*(\d+)|\bvolume\b\s+(\d+)', t):
-        level = m.group(2) or m.group(3) or m.group(4)
-        return _plan(_step("NATIVE", command="SET_VOLUME", level=int(level), query=t))
+    # Volume (exclude Spotify volume commands so SpotifyAgent handles them)
+    if not re.search(r'\bspotify\b', t):
+        if m := re.search(r'\b(set|change|turn|put)\b.*\bvolume\b.*\bto\b\s*(\d+)|volume\b.*\bto\b\s*(\d+)|\bvolume\b\s+(\d+)', t):
+            level = m.group(2) or m.group(3) or m.group(4)
+            return _plan(_step("NATIVE", command="SET_VOLUME", level=int(level), query=t))
 
-    if re.search(r'\b(increase|raise|turn up|crank up)\b.*\bvolume\b|\bvolume\b.*\b(up|higher|louder)\b', t):
-        return _plan(_step("NATIVE", command="VOLUME_UP", query=t))
+        if re.search(r'\b(increase|raise|turn up|crank up)\b.*\bvolume\b|\bvolume\b.*\b(up|higher|louder)\b', t):
+            return _plan(_step("NATIVE", command="VOLUME_UP", query=t))
 
-    if re.search(r'\b(decrease|lower|turn down|reduce)\b.*\bvolume\b|\bvolume\b.*\b(down|lower|quieter)\b', t):
-        return _plan(_step("NATIVE", command="VOLUME_DOWN", query=t))
+        if re.search(r'\b(decrease|lower|turn down|reduce)\b.*\bvolume\b|\bvolume\b.*\b(down|lower|quieter)\b', t):
+            return _plan(_step("NATIVE", command="VOLUME_DOWN", query=t))
 
-    if re.search(r'\bmax(imum)?\b.*\bvolume\b|\bvolume\b.*\b(max|full)\b|\bfull volume\b', t):
-        return _plan(_step("NATIVE", command="SET_VOLUME", level=100, query=t))
+        if re.search(r'\bmax(imum)?\b.*\bvolume\b|\bvolume\b.*\b(max|full)\b|\bfull volume\b', t):
+            return _plan(_step("NATIVE", command="SET_VOLUME", level=100, query=t))
 
     # Brightness
     if m := re.search(r'\b(set|change|turn|put)\b.*\bbrightness\b.*\bto\b\s*(\d+)|brightness\b.*\bto\b\s*(\d+)|\bbrightness\b\s+(\d+)', t):
@@ -367,21 +373,24 @@ def _fast_match(q: str) -> dict | None:
 
     # ── SPOTIFY ──────────────────────────────────────────────────────────────
     if not re.search(r'\byoutube\b', t) and (
-       re.search(r'\bspotify\b', t) or re.search(r'\b(play|pause|skip|next|previous|shuffle|repeat)\b.*\bmusic\b', t) or re.search(r'\b(skip|next|previous|pause|resume)\b.*(song|track|this|it)\b', t)
+        re.search(r'\bspotify\b', t)
+        or re.search(r'\b(shuffle|repeat)\b', t)
+        or re.search(r'\b(play|pause|skip|next|previous|prev|resume|unpause)\b.*\b(music|song|track|playlist|album)\b', t)
+        or re.search(r'^(pause|resume|unpause|skip|next track|previous track|what(?:\'?s| is) playing)$', t)
+        or re.search(r'\bwhat\s+(?:song|track)\s+is\s+playing\b', t)
     ):
-        # Simple single-action Spotify commands
+        # Play with options (e.g., "play X with shuffle off") or plain play -> keep full query
+        if re.search(r'\bplay\b', t):
+            return _plan(_step("SPOTIFY_TASK", query=raw))
         if re.search(r'\bpause\b|\bstop (the )?music\b|\bstop (the )?(song|track)\b', t):
             return _plan(_step("SPOTIFY_TASK", query="pause"))
-        if re.search(r'\b(resume|unpause|continue)\b.*\b(music|song|spotify)\b', t):
+        if re.search(r'\b(resume|unpause|continue)\b', t):
             return _plan(_step("SPOTIFY_TASK", query="resume"))
         if re.search(r'\b(next|skip)\b.*\b(song|track|this|it)?\b|\bskip\b|\bnext track\b|\bskip (this|the) (song|track)\b', t):
             return _plan(_step("SPOTIFY_TASK", query="next track"))
         if re.search(r'\b(previous|prev|go back|last)\b.*\b(song|track)\b', t):
             return _plan(_step("SPOTIFY_TASK", query="previous track"))
-        if re.search(r'\b(shuffle)\b', t):
-            return _plan(_step("SPOTIFY_TASK", query="shuffle"))
-        # Generic play command — pass full query to Spotify agent
-        if re.search(r'\bplay\b', t):
+        if re.search(r'\b(shuffle|repeat|volume|what(?:\'?s| is) playing|current)\b', t):
             return _plan(_step("SPOTIFY_TASK", query=raw))
 
     # Plain "play [song/artist/playlist]" without spotify keyword

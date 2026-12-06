@@ -2246,7 +2246,6 @@ input[type="checkbox"], input[type="radio"] {
 <div class="drawer-body">
 <div class="dpanel act" id="dp0">
 <div class="panel">
-<div class="pt" style="margin-bottom:20px"><i class="fas fa-wand-magic-sparkles"></i>Voice Shortcuts</div>
 <div class="macro-rec-wrap" style="margin-bottom:0;">
 <input class="sc-inp" id="scTrig" placeholder='Trigger (e.g. "work mode")' style="margin-bottom:12px"/>
 <input class="sc-inp" id="scAct" placeholder='Action (e.g. "open slack and vscode")' style="margin-bottom:16px"/>
@@ -2255,8 +2254,9 @@ input[type="checkbox"], input[type="radio"] {
 <input class="drawer-search" id="scSearch" oninput="filterItems('scSearch','scList','.sc-item')" placeholder="🔍 Filter shortcuts…" style="margin-top:16px; margin-bottom:16px;"/>
 <div id="scList"></div>
 </div>
+</div>
+<div class="dpanel" id="dp7">
 <div class="panel">
-<div class="pt" style="margin-bottom:24px"><i class="fas fa-record-vinyl"></i>Input Macros</div>
 <div class="macro-rec-wrap">
 <div class="macro-rec-status">
 <div class="rec-dot" id="recDot"></div>
@@ -2361,6 +2361,7 @@ input[type="checkbox"], input[type="radio"] {
 </div><div class="app-layout-wrapper" style="display: flex; flex-direction: row; flex: 1; height: 100vh; width: 100%; overflow: hidden; position: relative;"><div class="app-sidebar" id="appSidebar">
 <button class="sidebar-toggle" onclick="toggleSidebar()"><i class="fas fa-chevron-right" id="sidebarArrow"></i></button>
 <button class="dnav-btn" id="dtn0" data-tooltip="Shortcuts" onclick="openDrawerFromBtn(this, 0)"><i class="fas fa-wand-magic-sparkles"></i><span class="nav-lbl">Shortcuts</span></button>
+<button class="dnav-btn" id="dtn7" data-tooltip="Macros" onclick="openDrawerFromBtn(this, 7)"><i class="fas fa-record-vinyl"></i><span class="nav-lbl">Macros</span></button>
 <button class="dnav-btn" id="dtn1" data-tooltip="Connect" onclick="openDrawerFromBtn(this, 1)"><i class="fas fa-plug-circle-bolt"></i><span class="nav-lbl">Connect</span></button>
 <button class="dnav-btn" id="dtn2" data-tooltip="Profile" onclick="openDrawerFromBtn(this, 2)"><i class="fas fa-circle-user"></i><span class="nav-lbl">Profile</span></button>
 <button class="dnav-btn" id="dtn3" data-tooltip="Preferences" onclick="openDrawerFromBtn(this, 3)"><i class="fas fa-sliders"></i><span class="nav-lbl">Prefs</span></button>
@@ -2853,7 +2854,7 @@ function closeDrawer(){
   requestAnimationFrame(function(){
     $('drawer').classList.remove('open');
     $('drawerOverlay').classList.remove('open');
-    for (let i = 0; i <= 6; i++) {
+    for (let i = 0; i <= 7; i++) {
       const b = $('dtn' + i);
       if (b) b.classList.remove('act');
     }
@@ -2861,27 +2862,30 @@ function closeDrawer(){
 }
 function dTab(n){
   requestAnimationFrame(function(){
-    [0,1,2,3,4,5,6].forEach(function(i){
+    [0,1,2,3,4,5,6,7].forEach(function(i){
       var b=$('dtn'+i); if(b) b.classList.toggle('act', _drawerOpen && i===n);
       var p=$('dp'+i);  if(p) p.classList.toggle('act', i===n);
     });
-    const titles = [
-      '<i class="fas fa-wand-magic-sparkles" style="color:var(--ac)"></i> Shortcuts',
-      '<i class="fas fa-plug-circle-bolt" style="color:var(--ac)"></i> Connect',
-      '<i class="fas fa-circle-user" style="color:var(--ac)"></i> Profile',
-      '<i class="fas fa-sliders" style="color:var(--ac)"></i> Preferences',
-      '<i class="fas fa-clock" style="color:var(--ac)"></i> Scheduled Emails',
-      '<i class="fas fa-brain" style="color:var(--ac)"></i> Memory',
-      '<i class="fas fa-history" style="color:var(--ac)"></i> Recent Commands'
-    ];
+    const titles = {
+      0: '<i class="fas fa-wand-magic-sparkles" style="color:var(--ac)"></i> Shortcuts',
+      1: '<i class="fas fa-plug-circle-bolt" style="color:var(--ac)"></i> Connect',
+      2: '<i class="fas fa-circle-user" style="color:var(--ac)"></i> Profile',
+      3: '<i class="fas fa-sliders" style="color:var(--ac)"></i> Preferences',
+      4: '<i class="fas fa-clock" style="color:var(--ac)"></i> Scheduled Emails',
+      5: '<i class="fas fa-brain" style="color:var(--ac)"></i> Memory',
+      6: '<i class="fas fa-history" style="color:var(--ac)"></i> Recent Commands',
+      7: '<i class="fas fa-record-vinyl" style="color:var(--ac)"></i> Input Macros'
+    };
     const dt = $('drawerTitle');
     if (dt && titles[n]) dt.innerHTML = titles[n];
   });
+  if(n===0) loadShortcuts();
   if(n===1) loadConnPanel();
   if(n===3) loadPreferences();
   if(n===4) loadScheduledEmails();
   if(n===5) loadMemories();
   if(n===6) _renderHistoryPanel();
+  if(n===7) loadMacros();
 }
 
 /* ─── CHAT LOG ENGINE ─── */

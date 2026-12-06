@@ -88,6 +88,12 @@ User: what song is playing
 User: turn on shuffle
 {"steps": [{"action":"shuffle","data":{"state":true}}]}
 
+User: turn off shuffle on spotify
+{"steps": [{"action":"shuffle","data":{"state":false}}]}
+
+User: turn off shuffle
+{"steps": [{"action":"shuffle","data":{"state":false}}]}
+
 User: turn off repeat
 {"action":"repeat","data":{"state":"off"}}
 
@@ -236,26 +242,46 @@ class SpotifyAgent:
         plan = None
         steps = []
 
-        # 1) Try AI parse
-        raw = _call_ollama_chat(system=SPOTIFY_SYSTEM_PROMPT, user=q + "\nJSON:")
-        if raw:
-            try:
-                if isinstance(raw, dict):
-                    plan = raw
-                else:
-                    # try strict parse
-                    plan = json.loads(str(raw))
-                plan = _fix_wrapper(plan) if isinstance(plan, dict) else plan
-            except Exception:
-                plan = None
+        import re as _re
+        # Strip platform phrase ("on spotify") before checking "on"/"off" toggles
+        ql_ctrl = _re.sub(r'\b(?:on\s+|in\s+)?spotify\b', ' ', ql).strip()
+        # 1) Deterministic fast handling for explicit shuffle/repeat toggles (never drop "off")
+        if _re.search(r'\bshuffle\b', ql_ctrl) and not _re.search(r'\bplay\b|\bqueue\b|\bsearch\b', ql_ctrl):
+            want_off = bool(_re.search(r'\b(off|disable|false|stop|no)\b', ql_ctrl))
+            want_on = bool(_re.search(r'\b(on|enable|true)\b', ql_ctrl)) and not want_off
+            state_val = False if want_off else (True if want_on else True)
+            steps = [{"action": "shuffle", "data": {"state": state_val}}]
+        elif _re.search(r'\brepeat\b', ql_ctrl) and not _re.search(r'\bplay\b|\bqueue\b|\bsearch\b', ql_ctrl):
+            if _re.search(r'\b(off|disable|stop|no)\b', ql_ctrl):
+                mode = "off"
+            elif _re.search(r'\b(track|song|this)\b', ql_ctrl):
+                mode = "track"
+            else:
+                mode = "context"
+            steps = [{"action": "repeat", "data": {"state": mode}}]
 
-        # 2) Normalize steps from AI
-        if isinstance(plan, dict) and isinstance(plan.get("steps"), list):
-            steps = plan["steps"]
-        elif isinstance(plan, dict) and plan.get("action"):
-            steps = [plan]
+        # 2) Try AI parse
+        if not steps:
+            raw = _call_ollama_chat(system=SPOTIFY_SYSTEM_PROMPT, user=q + "\nJSON:")
+            if raw:
+                try:
+                    if isinstance(raw, dict):
+                        plan = raw
+                    else:
+                        plan = json.loads(str(raw))
+                    plan = _fix_wrapper(plan) if isinstance(plan, dict) else plan
+                except Exception:
+                    plan = None
 
-        # 3) Deterministic fallback if AI parse failed
+            # 3) Normalize steps from AI
+            if isinstance(plan, dict) and isinstance(plan.get("steps"), list):
+                steps = plan["steps"]
+            elif isinstance(plan, dict) and isinstance(plan.get("actions"), list):
+                steps = plan["actions"]
+            elif isinstance(plan, dict) and plan.get("action"):
+                steps = [plan]
+
+        # 4) Deterministic fallback if AI parse failed
         if not steps:
             if "toggle" in ql or "play pause" in ql or "switch playback" in ql:
                 steps = [{"action": "toggle", "data": {}}]
@@ -270,8 +296,7 @@ class SpotifyAgent:
             elif "what song" in ql or "current" in ql or ("playing" in ql and "play " not in ql):
                 steps = [{"action": "get_current", "data": {}}]
             elif "volume" in ql:
-                import re
-                m = re.search(r'(\d{1,3})', ql)
+                m = _re.search(r'(\d{1,3})', ql)
                 level = int(m.group(1)) if m else 50
                 level = max(0, min(100, level))
                 steps = [{"action": "set_volume", "data": {"level": level}}]
