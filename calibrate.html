@@ -218,8 +218,8 @@
           const res = await window.calAPI.capture();
           if (res && res.status === 'success') {
             hintEl.className = 'hint ok';
-            hintEl.textContent = `Locked at (${res.x}, ${res.y}) — Saved!`;
-            setTimeout(() => window.calAPI.close(), 1000);
+            hintEl.innerHTML = `Calibration complete (${res.x}, ${res.y})<br><span style="color:#f59e0b;font-weight:600;display:inline-block;margin-top:4px;">Please return to the WinVoice app</span>`;
+            setTimeout(() => window.calAPI.close(), 1800);
           } else {
             throw new Error((res && res.message) || 'Capture failed');
           }

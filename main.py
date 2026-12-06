@@ -830,10 +830,147 @@ async def auth_google_url():
     return JSONResponse({"status": "success", "url": url})
 
 
+def _oauth_result_html(service: str, success: bool = True, detail: str = "") -> HTMLResponse:
+    """Render a clean WinVoice-themed OAuth result page instructing the user to return to the app."""
+    import html as _html
+    svc = _html.escape(service)
+    if success:
+        title_txt = f"Connected to {svc}"
+        sub_txt = detail or "Authorization complete. Please return to the WinVoice app."
+        badge_bg = "rgba(16, 185, 129, 0.14)"
+        badge_bdr = "rgba(16, 185, 129, 0.35)"
+        badge_col = "#10b981"
+        icon_svg = '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#10b981" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
+    else:
+        title_txt = f"{svc} Connection Failed"
+        sub_txt = _html.escape(detail or "Could not complete authorization. Please return to the WinVoice app and try again.")
+        badge_bg = "rgba(239, 68, 68, 0.14)"
+        badge_bdr = "rgba(239, 68, 68, 0.35)"
+        badge_col = "#ef4444"
+        icon_svg = '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#ef4444" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>'
+
+    page = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>WinVoice — {title_txt}</title>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background:
+      radial-gradient(ellipse at 50% 0%, rgba(245, 158, 11, 0.08) 0%, transparent 55%),
+      linear-gradient(180deg, #0a0c12 0%, #050608 100%);
+    color: #f0f2f6;
+    font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }}
+  .card {{
+    width: min(440px, 100%);
+    background: #0e1018;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 16px;
+    padding: 32px 28px 28px;
+    text-align: center;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
+  }}
+  .brand {{
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 24px;
+  }}
+  .logo-wrap {{
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    overflow: hidden;
+    background: #08090d;
+    box-shadow: 0 0 14px rgba(245, 158, 11, 0.35);
+  }}
+  .logo-wrap img {{
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scale(1.06);
+  }}
+  .brand-name {{
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.2px;
+    color: #f0f2f6;
+  }}
+  .status-ring {{
+    width: 60px;
+    height: 60px;
+    margin: 0 auto 18px;
+    border-radius: 50%;
+    background: {badge_bg};
+    border: 1px solid {badge_bdr};
+    display: grid;
+    place-items: center;
+  }}
+  h1 {{
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+    margin-bottom: 8px;
+    color: #f0f2f6;
+  }}
+  .sub {{
+    font-size: 14px;
+    line-height: 1.55;
+    color: #9ca3af;
+    margin-bottom: 22px;
+  }}
+  .pill {{
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 16px;
+    border-radius: 9px;
+    background: rgba(245, 158, 11, 0.11);
+    border: 1px solid rgba(245, 158, 11, 0.28);
+    color: #f59e0b;
+    font-size: 13px;
+    font-weight: 600;
+  }}
+  .foot {{
+    margin-top: 16px;
+    font-size: 12px;
+    color: #6b7280;
+  }}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">
+      <div class="logo-wrap"><img src="/assets/logo.png" alt="WinVoice" /></div>
+      <span class="brand-name">WinVoice</span>
+    </div>
+    <div class="status-ring">{icon_svg}</div>
+    <h1>{title_txt}</h1>
+    <p class="sub">{sub_txt}</p>
+    <div class="pill">Please return to the WinVoice app</div>
+    <div class="foot">You can safely close this browser tab.</div>
+  </div>
+  <script>
+    setTimeout(() => {{ try {{ window.close(); }} catch (e) {{}} }}, 1800);
+  </script>
+</body>
+</html>"""
+    return HTMLResponse(content=page)
+
+
 @app.get("/auth/callback")
 async def auth_google_callback(code: str = None, error: str = None):
     if error or not code:
-        return RedirectResponse("/homepage?google_error=true")
+        return _oauth_result_html("Google", success=False)
 
     r = await asyncio.to_thread(requests.post, 
         "https://oauth2.googleapis.com/token",
@@ -848,7 +985,7 @@ async def auth_google_callback(code: str = None, error: str = None):
     )
     tokens = r.json()
     if "error" in tokens:
-        return RedirectResponse("/homepage?google_error=true")
+        return _oauth_result_html("Google", success=False)
 
     r_user = await asyncio.to_thread(requests.get, 
         "https://www.googleapis.com/oauth2/v1/userinfo",
@@ -873,18 +1010,9 @@ async def auth_google_callback(code: str = None, error: str = None):
     _last_session_mtime = None
     _db_cache["last_update"] = 0
 
-    html_content = """
-    <html>
-    <head><title>Connected</title></head>
-    <body style="background:#0a0a0e; color:#d97706; display:flex; justify-content:center; align-items:center; height:100vh; font-family:sans-serif; margin:0;">
-        <h2>Connected to Google</h2>
-        <script>
-            setTimeout(() => { window.close(); }, 1500);
-        </script>
-    </body>
-    </html>
-    """
-    return HTMLResponse(content=html_content)
+    acct = user_info.get("email", "")
+    msg = f"Signed in as {acct}." if acct else "Your Google account is now linked."
+    return _oauth_result_html("Google", success=True, detail=msg)
 
 
 @app.get("/auth/status/google")
@@ -972,7 +1100,7 @@ async def auth_spotify_url():
 @app.get("/auth/spotify/callback")
 async def auth_spotify_callback(code: str = None, error: str = None):
     if error or not code:
-        return RedirectResponse("/homepage?spotify_error=true")
+        return _oauth_result_html("Spotify", success=False)
 
     creds = base64.b64encode(f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode()).decode()
     r = await asyncio.to_thread(requests.post, 
@@ -990,7 +1118,7 @@ async def auth_spotify_callback(code: str = None, error: str = None):
     )
     tokens = r.json()
     if "error" in tokens or "access_token" not in tokens:
-        return RedirectResponse("/homepage?spotify_error=true")
+        return _oauth_result_html("Spotify", success=False)
 
     cache_data = {
         "access_token": tokens["access_token"],
@@ -1004,7 +1132,7 @@ async def auth_spotify_callback(code: str = None, error: str = None):
         json.dump(cache_data, f)
     
     _db_cache["last_update"] = 0
-    return RedirectResponse("/homepage?spotify_connected=true")
+    return _oauth_result_html("Spotify", success=True, detail="Your Spotify account is now linked to WinVoice.")
 
 
 @app.get("/auth/status/spotify")
