@@ -24,9 +24,12 @@ if not MODEL_FILE.exists():
 PROFILE_FILE = BASE_DIR / ".voice_profile.npy"
 
 # ── Config ─────────────────────────────────────────────────────────────
-WAKE_THRESHOLD = float(os.getenv("WAKE_THRESHOLD", "0.05"))
-_raw_verify_th = float(os.getenv("VERIFY_THRESHOLD", "0.82"))
-VERIFY_THRESHOLD = _raw_verify_th if _raw_verify_th >= 0.50 else 0.82
+WAKE_THRESHOLD = float(os.getenv("WAKE_THRESHOLD", "0.035"))
+WAKE_CUMULATIVE_MIN = float(os.getenv("WAKE_CUMULATIVE_MIN", "0.050"))
+WAKE_FRAME_FLOOR = float(os.getenv("WAKE_FRAME_FLOOR", "0.012"))
+WAKE_MIN_RMS = float(os.getenv("WAKE_MIN_RMS", "45.0"))
+_raw_verify_th = float(os.getenv("VERIFY_THRESHOLD", "0.72"))
+VERIFY_THRESHOLD = _raw_verify_th if _raw_verify_th >= 0.45 else 0.72
 WAKE_WORD = "Hey WinVoice"
 
 # ── Audio constants ────────────────────────────────────────────────────
@@ -290,6 +293,44 @@ def verify_speaker(pcm: bytes) -> bool:
 # WAKE WORD LISTENER
 # ══════════════════════════════════════════════════════════════════════
 
+def _condition_wake_frame(pcm_i16, noise_floor: float):
+    """
+    Remove DC offset and apply gentle bounded AGC for soft speech above the
+    ambient noise floor so openwakeword scores remain consistent across mics.
+    Returns (conditioned_int16, frame_rms, updated_noise_floor).
+    """
+    import numpy as np
+    f = pcm_i16.astype(np.float32)
+    if f.size == 0:
+        return pcm_i16, 0.0, noise_floor
+    f = f - float(np.mean(f))
+    rms = float(np.sqrt(np.mean(f * f)))
+    # Slowly adapt noise floor only during quiet intervals
+    if rms < max(120.0, noise_floor * 1.4):
+        noise_floor = 0.94 * noise_floor + 0.06 * rms
+    speech_gate = max(WAKE_MIN_RMS, noise_floor * 1.55)
+    if rms > speech_gate and rms < 1800.0:
+        gain = min(4.0, 1800.0 / rms)
+        f = np.clip(f * gain, -32768.0, 32767.0)
+    else:
+        f = np.clip(f, -32768.0, 32767.0)
+    return f.astype(np.int16), rms, noise_floor
+
+
+def _fire_wake_async(on_wake):
+    """Run on_wake callback and Electron SSE trigger off the audio capture thread."""
+    def _notify():
+        try:
+            on_wake()
+        except Exception as e:
+            print(f"[WakeWord] on_wake error: {e}")
+        try:
+            requests.post("http://127.0.0.1:8000/wake/trigger", timeout=1)
+        except Exception:
+            pass
+    threading.Thread(target=_notify, daemon=True, name="WakeTriggerNotify").start()
+
+
 class WakeWordListener:
     def __init__(self, on_wake):
         self.on_wake = on_wake
@@ -322,10 +363,15 @@ class WakeWordListener:
             return
 
         _listener_active = True
-        print(f"[WakeWord] Listening for '{WAKE_WORD}'… (threshold={WAKE_THRESHOLD})")
+        print(f"[WakeWord] Listening for '{WAKE_WORD}'… (threshold={WAKE_THRESHOLD}, cum={WAKE_CUMULATIVE_MIN})")
 
-        RING_CHUNKS = int((RATE * 2.5) / CHUNK)
+        RING_CHUNKS = int((RATE * 1.8) / CHUNK)
         audio_buffer = deque(maxlen=RING_CHUNKS)
+        score_window = deque(maxlen=4)   # 320ms sliding window for sustained utterances
+        rms_window = deque(maxlen=8)     # 640ms energy gate window
+        noise_floor = 25.0
+        cooldown_until = 0.0
+        was_paused = False
 
         try:
             while self._running:
@@ -333,11 +379,12 @@ class WakeWordListener:
                     raw = stream.read(CHUNK, exception_on_overflow=False)
                 except Exception as read_err:
                     print(f"[WakeWord] Stream read glitch: {read_err}")
-                    time.sleep(0.1)
+                    time.sleep(0.05)
                     continue
 
                 if is_enrolling:
                     _enroll_buffer.append(raw)
+                    was_paused = True
                     continue
 
                 if _stt_capturing:
@@ -349,39 +396,80 @@ class WakeWordListener:
                             _stt_queue.put_nowait(raw)
                         except Exception:
                             pass
+                    was_paused = True
                     continue
 
+                if was_paused:
+                    # Reset openwakeword's rolling mel/embedding buffers right after STT/enrollment
+                    # so old command audio never bleeds into the next wake check.
+                    was_paused = False
+                    try:
+                        oww.reset()
+                    except Exception:
+                        pass
+                    audio_buffer.clear()
+                    score_window.clear()
+                    rms_window.clear()
+
+                now = time.monotonic()
                 audio_buffer.append(raw)
-                pcm = np.frombuffer(raw, dtype=np.int16)
-                preds = oww.predict(pcm)
+                raw_pcm = np.frombuffer(raw, dtype=np.int16)
+                cond_pcm, frame_rms, noise_floor = _condition_wake_frame(raw_pcm, noise_floor)
+                rms_window.append(frame_rms)
+
+                # Keep reading continuously during cooldown (non-blocking) to avoid PortAudio overflows
+                if now < cooldown_until:
+                    continue
+
+                preds = oww.predict(cond_pcm)
                 score = float(preds.get(model_key, 0.0))
+                score_window.append(score)
 
                 if score >= 0.01:
-                    print(f"[WakeWord Debug] Score: {score:.4f}")
+                    print(f"[WakeWord Debug] Score: {score:.4f} (rms={frame_rms:.0f}, floor={noise_floor:.0f})")
 
-                if score >= WAKE_THRESHOLD:
-                    print(f"[WakeWord] '{WAKE_WORD}' detected! score={score:.3f}")
+                recent_peak_rms = max(rms_window) if rms_window else frame_rms
+                has_speech_energy = recent_peak_rms >= max(WAKE_MIN_RMS, noise_floor * 1.35)
+                strong_hit = score >= WAKE_THRESHOLD and has_speech_energy
+                active_hits = sum(1 for s in score_window if s >= WAKE_FRAME_FLOOR)
+                sustained_hit = (
+                    active_hits >= 2
+                    and sum(score_window) >= WAKE_CUMULATIVE_MIN
+                    and has_speech_energy
+                )
+
+                if strong_hit or sustained_hit:
+                    print(
+                        f"[WakeWord] '{WAKE_WORD}' detected! "
+                        f"score={score:.3f} sum4={sum(score_window):.3f} rms={recent_peak_rms:.0f}"
+                    )
                     try:
                         if is_enrolled():
                             buffered_raw = b"".join(audio_buffer)
                             print("[WakeWord] Verifying speaker...")
                             if not verify_speaker(buffered_raw):
                                 print("[WakeWord] ❌ Speaker verification failed. Ignoring.")
-                                time.sleep(1.0)
+                                try:
+                                    oww.reset()
+                                except Exception:
+                                    pass
+                                score_window.clear()
+                                audio_buffer.clear()
+                                cooldown_until = time.monotonic() + 0.9
                                 continue
                             print("[WakeWord] ✅ Speaker VERIFIED!")
 
-                        self.on_wake()
-
-                        try:
-                            requests.post("http://127.0.0.1:8000/wake/trigger", timeout=1)
-                        except Exception:
-                            pass
+                        _fire_wake_async(self.on_wake)
                     except Exception as e:
                         print(f"[WakeWord] ❌ Error during wake process: {e}")
 
-                    time.sleep(1.5)
+                    try:
+                        oww.reset()
+                    except Exception:
+                        pass
                     audio_buffer.clear()
+                    score_window.clear()
+                    cooldown_until = time.monotonic() + 1.5
         finally:
             _listener_active = False
             if stream:
