@@ -747,27 +747,30 @@ def read_doc(session, doc_id):
     return r.json()
 
 
-def find_doc_id_by_name(session, name):
-    """
-    Find a Google Doc by name with fuzzy matching.
-    Handles cases like "hello world doc" finding a doc named "hello world".
-
-    Search order:
-      1. Exact match on cleaned name (noise words like "doc" stripped)
-      2. Drive 'contains' search on cleaned name
-      3. All-keywords match (every word in the search must appear in the filename)
-    """
-    refresh_token_if_needed(session)
-
-    # Strip noise words the AI or user might append
-    _NOISE = [" document", " google doc", " google document", " doc", " file"]
-    clean = name.strip()
+def _strip_drive_noise(name: str, suffixes: list[str]) -> tuple[str, str]:
+    """Strip surrounding articles/quotes and common Drive type suffixes like 'doc'/'sheet'."""
+    import re as _re
+    clean = name.strip().strip('"').strip("'").strip()
+    clean = _re.sub(r'^(?:the|my|a|an)\s+', '', clean, flags=_re.IGNORECASE).strip()
     clean_lower = clean.lower()
-    for noise in _NOISE:
-        if clean_lower.endswith(noise):
+    for noise in suffixes:
+        if clean_lower.endswith(noise) and len(clean) > len(noise):
             clean = clean[: -len(noise)].strip()
             clean_lower = clean.lower()
             break
+    return clean, clean_lower
+
+
+def find_doc_id_by_name(session, name):
+    """
+    Find a Google Doc by name with fuzzy matching.
+    Handles cases like "the results doc" finding a doc named "Results".
+    """
+    refresh_token_if_needed(session)
+
+    _NOISE = [" google document", " google doc", " document", " doc", " file"]
+    clean, clean_lower = _strip_drive_noise(name, _NOISE)
+    raw_trimmed = name.strip().strip('"').strip("'")
 
     base_filter = "mimeType='application/vnd.google-apps.document' and trashed=false"
 
@@ -776,31 +779,42 @@ def find_doc_id_by_name(session, name):
         r = requests.get(
             DRIVE_URL,
             headers=_auth_headers(session),
-            params={"q": q, "fields": "files(id,name)", "pageSize": 20}
+            params={"q": q, "fields": "files(id,name)", "pageSize": 25}
         )
         r.raise_for_status()
         return r.json().get("files", [])
 
+    def _esc(val: str) -> str:
+        return val.replace("\\", "\\\\").replace("'", "\\'")
+
+    def _pick_best(files_list: list, target_lower: str):
+        if not files_list:
+            return None
+        for f in files_list:
+            if f.get("name", "").strip().lower() == target_lower:
+                return f["id"]
+        return files_list[0]["id"]
+
     # ── 1. Exact match on cleaned name ───────────────────────────────
-    files = _search(f"name = '{clean}'")
+    files = _search(f"name = '{_esc(clean)}'")
     if files:
-        return files[0]["id"]
+        return _pick_best(files, clean_lower)
 
-    # ── 2. Drive 'contains' on cleaned name ──────────────────────────
-    files = _search(f"name contains '{clean}'")
+    # ── 2. Drive 'contains' on cleaned name (exact case-insensitive preferred) ─
+    files = _search(f"name contains '{_esc(clean)}'")
     if files:
-        return files[0]["id"]
+        return _pick_best(files, clean_lower)
 
-    # ── 3. Original name (in case cleaning was wrong) ─────────────────
-    if clean.lower() != name.strip().lower():
-        files = _search(f"name contains '{name.strip()}'")
+    # ── 3. Original name (in case stripping suffix removed part of actual title) ─
+    if clean_lower != raw_trimmed.lower():
+        files = _search(f"name contains '{_esc(raw_trimmed)}'")
         if files:
-            return files[0]["id"]
+            return _pick_best(files, raw_trimmed.lower())
 
     # ── 4. All-keywords match ─────────────────────────────────────────
     keywords = [w for w in clean_lower.split() if len(w) > 2]
     if keywords:
-        files = _search(f"name contains '{keywords[0]}'")
+        files = _search(f"name contains '{_esc(keywords[0])}'")
         for f in files:
             if all(kw in f["name"].lower() for kw in keywords):
                 return f["id"]
@@ -814,19 +828,52 @@ def find_doc_id_by_name(session, name):
 
 def _find_sheet_by_name(session, name: str):
     refresh_token_if_needed(session)
-    query = (
-        f"name = '{name}' "
-        f"and mimeType = 'application/vnd.google-apps.spreadsheet' "
-        f"and trashed = false"
-    )
-    r = requests.get(
-        DRIVE_URL,
-        headers=_auth_headers(session),
-        params={"q": query, "fields": "files(id,name)"}
-    )
-    r.raise_for_status()
-    files = r.json().get("files", [])
-    return files[0]["id"] if files else None
+    _NOISE = [" google spreadsheet", " google sheet", " spreadsheet", " sheet", " file"]
+    clean, clean_lower = _strip_drive_noise(name, _NOISE)
+    raw_trimmed = name.strip().strip('"').strip("'")
+    base_filter = "mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
+
+    def _search(name_q: str):
+        r = requests.get(
+            DRIVE_URL,
+            headers=_auth_headers(session),
+            params={"q": f"{name_q} and {base_filter}", "fields": "files(id,name)", "pageSize": 25}
+        )
+        r.raise_for_status()
+        return r.json().get("files", [])
+
+    def _esc(val: str) -> str:
+        return val.replace("\\", "\\\\").replace("'", "\\'")
+
+    def _pick_best(files_list: list, target_lower: str):
+        if not files_list:
+            return None
+        for f in files_list:
+            if f.get("name", "").strip().lower() == target_lower:
+                return f["id"]
+        return files_list[0]["id"]
+
+    files = _search(f"name = '{_esc(clean)}'")
+    if files:
+        return _pick_best(files, clean_lower)
+
+    files = _search(f"name contains '{_esc(clean)}'")
+    if files:
+        return _pick_best(files, clean_lower)
+
+    if clean_lower != raw_trimmed.lower():
+        files = _search(f"name contains '{_esc(raw_trimmed)}'")
+        if files:
+            return _pick_best(files, raw_trimmed.lower())
+
+    keywords = [w for w in clean_lower.split() if len(w) > 2]
+    if keywords:
+        files = _search(f"name contains '{_esc(keywords[0])}'")
+        for f in files:
+            if all(kw in f["name"].lower() for kw in keywords):
+                return f["id"]
+
+    return None
 
 
 def sheets_create_spreadsheet(session, title: str) -> str:

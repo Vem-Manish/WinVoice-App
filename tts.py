@@ -99,10 +99,12 @@ async def _generate_and_play(text: str, voice: str = "en-GB-RyanNeural"):
     if not text:
         return
 
-    # Truncate to first 2 sentences so TTS stays snappy
+    # Allow full natural summaries (up to 8 sentences / ~900 chars) without dragging on
     sentences = re.split(r'(?<=[.!?])\s+', text)
-    if len(sentences) > 2:
-        text = ' '.join(sentences[:2])
+    if len(sentences) > 8:
+        text = ' '.join(sentences[:8])
+    if len(text) > 900:
+        text = text[:900].rsplit(' ', 1)[0].rstrip(',;:') + '.'
 
     if len(text) < 3:
         return

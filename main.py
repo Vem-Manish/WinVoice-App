@@ -1222,10 +1222,54 @@ async def delete_shortcut(
 # AGENT EXECUTE — Smart AI Voice Integration & RAG
 # ═══════════════════════════════════════════════════════════════════════
 
+def _summarize_with_llm(domain_label: str, query: str, raw_text: str, max_sentences: int = 5) -> str:
+    """Summarize raw agent output into natural spoken prose via Ollama, with clean plain fallback."""
+    from ai_backend import call_ollama_raw
+    prompt = (
+        f"You are WinVoice, a clear, natural, human-sounding voice assistant.\n"
+        f"Summarize the {domain_label} data below in plain conversational English so it sounds great when read aloud.\n"
+        f"RULES:\n"
+        f"- Cover ALL distinct items concisely (group identical duplicate items together naturally, e.g. 'two security alerts from Google').\n"
+        f"- Speak naturally in 2 to {max_sentences} clear sentences.\n"
+        f"- Plain text ONLY: NO markdown (** or _), NO bullet lists, NO emojis, NO URLs.\n"
+        f"- Start directly with the summary (e.g. 'You have 5 recent emails...').\n\n"
+        f"User asked: {query!r}\n\n"
+        f"Raw Data:\n{(raw_text or '')[:2600]}"
+    )
+    try:
+        ans = (call_ollama_raw(prompt) or "").strip()
+        if ans and not ans.startswith("❌"):
+            return ans
+    except Exception as e:
+        print(f"[Summary LLM Error] {e}")
+    import re as _re
+    plain = _re.sub(r'[*_`#📧📅📋🔗✅❌⚠️⏳🎵🔊🎙️]', '', raw_text or "")
+    lines = [ln.strip() for ln in plain.splitlines() if ln.strip()]
+    return " ".join(lines[:6])[:600] if lines else "Here is your update."
+
+
+def _should_summarize_read(agent_key: str, raw_result: str) -> tuple[bool, str, str]:
+    """Return (should_summarize, domain_label, icon) for read/listing responses."""
+    raw = (raw_result or "").strip()
+    low = raw.lower()
+    if not raw or raw.startswith("❌") or ("❌" in raw and "✅" not in raw):
+        return False, "", ""
+    if agent_key == "gmail" and "📧" in raw:
+        return True, "inbox emails", "📧"
+    if agent_key == "calendar" and ("📅" in raw or "your upcoming events" in low) and not any(
+        w in low for w in ("created", "deleted", "cancelled", "no upcoming events")
+    ):
+        return True, "calendar schedule", "📅"
+    if agent_key == "tasks" and ("•" in raw or "📋" in raw) and not any(
+        w in low for w in ("created", "completed", "deleted", "all caught up")
+    ):
+        return True, "to-do tasks", "📋"
+    return False, "", ""
+
+
 async def generate_smart_voice_response(agent_name: str, action: str, query: str, raw_result: str) -> str:
     """
-    Converts raw agent output into a short, natural spoken response.
-    Fast-path covers ~95% of cases instantly; Ollama only for weather/general.
+    Converts raw agent output into a natural, conversational spoken response.
     """
     import asyncio
     import re as _re
@@ -1238,9 +1282,11 @@ async def generate_smart_voice_response(agent_name: str, action: str, query: str
     q_lower    = (query or "").lower()
 
     # ── ERRORS ────────────────────────────────────────────────────────────
-    # MED-01: only trigger on genuine failure signals; ignore "error" in positive context
     if raw_lower.startswith("❌") or ("❌" in raw and "✅" not in raw) or ("failed" in raw_lower and "✅" not in raw):
-        return "Hmm, something went wrong. Check the screen for details."
+        err_clean = _re.sub(r'[❌⚠️🔗]|https?://\S+', '', raw).strip().splitlines()[0] if raw else ""
+        if err_clean and len(err_clean) < 160:
+            return f"Sorry, {err_clean[0].lower() + err_clean[1:] if len(err_clean) > 1 else err_clean}"
+        return "Sorry, something went wrong with that request. Please check the activity panel for details."
 
     # ── SYSTEM / APP CONTROL ──────────────────────────────────────────────
     if action in ("open_app", "open_url") or "open_app" in action:
@@ -1250,134 +1296,144 @@ async def generate_smart_voice_response(agent_name: str, action: str, query: str
         return _random.choice([
             f"Opening {hint} for you." if hint else "Opening that for you.",
             f"Sure, launching {hint}." if hint else "On it.",
-            f"Got it." if not hint else f"Opening {hint}.",
+            f"Got it, opening {hint}." if hint else "Got it.",
         ])
 
     if action == "find_file" or "find_file" in action:
         return _random.choice([
             "Searching your computer for that file.",
-            "I'm looking for that file now.",
-            "Scanning your folders to find it."
+            "Looking for that file now.",
         ])
 
     if action in ("native", "powershell", "press", "shutdown", "sleep", "restart"):
         combined = (q_lower + " " + action).lower()
         if "volume" in combined:
             m = _re.search(r"(\d+)", combined)
-            return f"Volume set to {m.group(1)} percent." if m else "Volume adjusted."
+            return f"I've set the volume to {m.group(1)} percent." if m else "I've adjusted the volume."
         if "brightness" in combined:
             m = _re.search(r"(\d+)", combined)
-            return f"Brightness set to {m.group(1)} percent." if m else "Brightness adjusted."
-        if "lock" in combined:      return "Locking your PC."
+            return f"Brightness is now at {m.group(1)} percent." if m else "I've adjusted the brightness."
+        if "lock" in combined:      return "Locking your computer now."
         if "sleep" in combined:     return "Putting your computer to sleep."
-        if "shutdown" in combined:  return "Shutting down. Goodbye!"
-        if "restart" in combined:   return "Restarting your PC."
-        if "screenshot" in combined:return "Screenshot taken."
-        return "Done."
+        if "shutdown" in combined:  return "Shutting down now. Goodbye!"
+        if "restart" in combined:   return "Restarting your computer now."
+        if "screenshot" in combined:return "I've taken a screenshot for you."
+        return "All done."
 
     # ── TIMER ─────────────────────────────────────────────────────────────
     if "timer" in agent_name:
         m = _re.search(r"(\d+)\s*(minute|second|hour)", raw_lower)
-        if m: return f"Timer set for {m.group(1)} {m.group(2)}s. I'll let you know when it's up."
-        if "alarm" in raw_lower: return "Alarm set."
-        return "Timer started. I've got you."
+        if m: return f"I've set a timer for {m.group(1)} {m.group(2)}s and I'll let you know when time's up."
+        if "alarm" in raw_lower: return "Your alarm is set."
+        return "Your timer has started."
 
     # ── SPOTIFY ───────────────────────────────────────────────────────────
     if "spotify" in agent_name:
-        if "paused" in raw_lower:   return "Paused."
-        if "resumed" in raw_lower:  return "Resuming."
-        if "shuffle on" in raw_lower:  return "Shuffle on."
-        if "shuffle off" in raw_lower: return "Shuffle off."
-        m_track = _re.search(r'"([^"]+)"', raw)
+        if "paused" in raw_lower:   return "Playback paused."
+        if "resumed" in raw_lower:  return "Resuming playback."
+        if "shuffle on" in raw_lower:  return "Shuffle is now on."
+        if "shuffle off" in raw_lower: return "Shuffle is now off."
+        m_track = _re.search(r'"([^"]+)"\s*(?:by\s+([^\n]+))?', raw)
         if "now playing" in raw_lower or "playing" in raw_lower:
-            return f"Playing {m_track.group(1)}." if m_track else "Playing your music."
+            if m_track:
+                song = m_track.group(1).strip()
+                artist = (m_track.group(2) or "").strip()
+                return f"Now playing {song} by {artist}." if artist else f"Now playing {song}."
+            return "Playing your music on Spotify."
         if "skipped" in raw_lower or "next" in raw_lower:
-            return f"Skipped. Now playing {m_track.group(1)}." if m_track else "Skipped."
+            return f"Skipped to {m_track.group(1)}." if m_track else "Skipped to the next track."
         m_vol = _re.search(r"(\d+)%", raw)
         if "volume" in raw_lower:
-            return f"Spotify volume at {m_vol.group(1)} percent." if m_vol else "Volume set."
-        return "Done."
+            return f"Spotify volume is set to {m_vol.group(1)} percent." if m_vol else "Spotify volume updated."
+        return "Spotify updated."
 
     # ── GMAIL ─────────────────────────────────────────────────────────────
     if "gmail" in agent_name:
         if "draft" in raw_lower:
-            return "Draft saved. You can review it in Gmail."
+            return "I've saved that email draft for you in Gmail."
         if "sent" in raw_lower:
-            m = _re.search(r"to\s+([A-Za-z]+)", raw, _re.IGNORECASE)
-            return f"Email sent to {m.group(1)}." if m else "Email sent."
+            m = _re.search(r"to\s+([A-Za-z0-9_.@ -]+)", raw, _re.IGNORECASE)
+            return f"Your email to {m.group(1).strip()} has been sent." if m else "Your email has been sent."
         if "reply" in raw_lower:
-            return "Reply sent."
-        count = len(_re.findall(r"📧", raw))
-        if count: return f"You've got {count} email{'s' if count != 1 else ''} in your inbox."
-        return "Here are your emails."
+            return "Your reply has been sent."
+        if "no emails found" in raw_lower:
+            return "Your inbox is completely clear with no matching emails."
+        if "📧" in raw:
+            return await asyncio.to_thread(_summarize_with_llm, "inbox emails", query, raw, 5)
+        return "Here is the update from your inbox."
 
     # ── CALENDAR ──────────────────────────────────────────────────────────
     if "calendar" in agent_name:
         if "✅" in raw or "created" in raw_lower:
             m = _re.search(r'"([^"]+)"', raw)
-            title = m.group(1) if m else "event"
-            return f"Done, added {title} to your calendar."
+            title = m.group(1) if m else "that event"
+            return f"Done, I've scheduled {title} on your calendar."
         if "deleted" in raw_lower or "cancelled" in raw_lower:
-            return "Event cancelled."
+            return "I've removed that event from your calendar."
         if "no upcoming" in raw_lower or "no events" in raw_lower:
-            return "Your calendar's clear."
-        count = len(_re.findall(r"📅", raw))
-        if count: return f"You've got {count} event{'s' if count != 1 else ''} coming up."
-        return "Here's your schedule."
+            return "Your schedule looks completely free with no upcoming events."
+        if "📅" in raw or "upcoming events" in raw_lower:
+            return await asyncio.to_thread(_summarize_with_llm, "calendar schedule", query, raw, 5)
+        return "Here is your calendar update."
 
     # ── TASKS ─────────────────────────────────────────────────────────────
     if "task" in agent_name:
         if "✅" in raw or "created" in raw_lower:
             m = _re.search(r'"([^"]+)"', raw)
-            task = m.group(1) if m else "that"
-            return f"Got it, added {task} to your to-do list."
-        if "completed" in raw_lower: return "Marked as done."
-        if "all caught up" in raw_lower: return "You're all caught up. Nothing pending."
-        return "Here are your tasks."
+            task = m.group(1) if m else "that item"
+            return f"Got it, I've added {task} to your tasks."
+        if "completed" in raw_lower: return "I've marked that task as completed."
+        if "all caught up" in raw_lower: return "You're all caught up with no pending tasks."
+        return await asyncio.to_thread(_summarize_with_llm, "to-do tasks", query, raw, 4)
 
     # ── CONTACTS ──────────────────────────────────────────────────────────
     if "contact" in agent_name:
         if "saved" in raw_lower or "✅" in raw:
             m = _re.search(r"saved[^\w]*([A-Za-z ]+)", raw, _re.IGNORECASE)
             name = m.group(1).strip() if m else ""
-            return f"{name} added to contacts." if name else "Contact saved."
-        if "deleted" in raw_lower: return "Contact removed."
-        return "Here are your contacts."
+            return f"I've saved {name} to your contacts." if name else "Contact saved."
+        if "deleted" in raw_lower: return "That contact has been removed."
+        return await asyncio.to_thread(_summarize_with_llm, "contacts", query, raw, 3)
 
     # ── WHATSAPP ──────────────────────────────────────────────────────────
     if "whatsapp" in agent_name:
         if "sent" in raw_lower or "✅" in raw:
-            m = _re.search(r"to\s+([A-Za-z]+)", raw, _re.IGNORECASE)
-            return f"WhatsApp sent to {m.group(1)}." if m else "WhatsApp message sent."
-        return "Done."
+            m = _re.search(r"to\s+([A-Za-z0-9 _]+)", raw, _re.IGNORECASE)
+            return f"Your WhatsApp message to {m.group(1).strip()} has been sent." if m else "Your WhatsApp message is sent."
+        return "WhatsApp task complete."
 
     # ── FILES ─────────────────────────────────────────────────────────────
     if "files" in agent_name:
         if "opened" in raw_lower:
             m = _re.search(r'\*\*([^\*]+)\*\*', raw)
-            fn = m.group(1) if m else "the file"
-            return f"Found and opened {fn}."
+            fn = m.group(1) if m else "that file"
+            return f"I found and opened {fn} for you."
         if "located" in raw_lower or "found" in raw_lower:
             m = _re.search(r'\*\*([^\*]+)\*\*', raw)
             fn = m.group(1) if m else "the file"
             return f"I found {fn}."
-        return "File search complete."
+        return "File search is finished."
 
     # ── DOCS / SHEETS ─────────────────────────────────────────────────────
     if "doc" in agent_name or "sheet" in agent_name:
+        m = _re.search(r'"([^"]+)"', raw)
+        title = m.group(1) if m else ""
+        if "written to" in raw_lower:
+            return f"I've written that into your {title} document." if title else "I've added that content to the document."
         if "✅" in raw or "created" in raw_lower:
-            m = _re.search(r'"([^"]+)"', raw)
-            title = m.group(1) if m else "it"
-            return f"Created {title} for you."
-        if "written" in raw_lower: return "Done, content added."
-        if "opened" in raw_lower:  return "Opening it in your browser."
-        if "📊" in raw: return raw.replace("📊", "").strip()
-        return "Done."
+            return f"I've created {title} for you." if title else "Document created."
+        if "opened" in raw_lower:
+            return f"Opening {title} in your browser." if title else "Opening it in your browser."
+        if raw.startswith("📄") or (raw.startswith("📊") and len(raw.splitlines()) > 3):
+            return await asyncio.to_thread(_summarize_with_llm, "document or spreadsheet", query, raw, 4)
+        if "📊" in raw:
+            return raw.replace("📊", "").strip()
+        return "Document update complete."
 
     # ── MAPS ──────────────────────────────────────────────────────────────
     if "map" in agent_name:
         m = _re.search(r"Navigating to[: ]+([^\n]+)", raw, _re.IGNORECASE)
-        if m: return f"Opening directions to {m.group(1).strip()} in Maps."
+        if m: return f"Opening directions to {m.group(1).strip()} in Google Maps."
         return "Opening Google Maps."
 
     # ── SYSTEM INFO ───────────────────────────────────────────────────────
@@ -1387,51 +1443,27 @@ async def generate_smart_voice_response(agent_name: str, action: str, query: str
             if m:
                 pct = int(m.group(1))
                 charging = "charging" in raw_lower
-                adj = "low" if pct < 20 else ("looking good" if pct > 60 else "okay")
-                return f"Battery's at {pct} percent{', and charging' if charging else ''}. {adj.capitalize()}."
+                adj = "low" if pct < 20 else ("looking good" if pct > 60 else "moderate")
+                return f"Your battery is at {pct} percent{', and charging' if charging else ''}, which is {adj}."
         if "cpu" in q_lower:
             m = _re.search(r"CPU[: ]+(\d+)%", raw, _re.IGNORECASE)
-            if m: return f"CPU is at {m.group(1)} percent right now."
+            if m: return f"CPU usage is currently {m.group(1)} percent."
         if "ram" in q_lower or "memory" in q_lower:
             m = _re.search(r"RAM[: ]+(\d+)%", raw, _re.IGNORECASE)
-            if m: return f"RAM is at {m.group(1)} percent."
-        return "Here's your system info."
+            if m: return f"Memory usage is at {m.group(1)} percent."
+        return await asyncio.to_thread(_summarize_with_llm, "system status", query, raw, 3)
 
     # ── MEMORY AGENT ──────────────────────────────────────────────────────
     if "memory" in agent_name:
-        if "✅" in raw: return "Got it, I'll remember that."
-        return "Okay, noted."
+        if "✅" in raw: return "Got it, I'll remember that for you."
+        return await asyncio.to_thread(_summarize_with_llm, "memory note", query, raw, 3)
 
     # ── GENERAL AGENT (Already conversational) ────────────────────────────
     if "general" in agent_name:
-        return raw  # The general agent already outputs perfectly formatted conversational text
+        return raw
 
-    # ── WEATHER / DATA SUMMARY — Ollama for rich natural summary ──────────
-    if "weather" in agent_name or "search" in agent_name:
-        prompt = (
-            "You are WinVoice, an advanced AI assistant inspired by Jarvis. "
-            "The user asked a question, and the system retrieved some raw data. "
-            "Provide a highly concise, professional, and slightly British spoken response based on the data. "
-            "Do NOT use AI filler phrases. Just give the answer in one or two short sentences. "
-            "No markdown, no emojis. "
-            f"User asked: {query!r}. "
-            f"Raw Data: {raw[:350]!r}"
-        )
-        try:
-            from ai_backend import call_ollama_raw_stream
-            return call_ollama_raw_stream(prompt)
-        except Exception as e:
-            print(f"[TTS] Ollama stream error: {e}")
-        first = raw.split("\n")[0].strip()
-        return first[:120] if first else "Here is the information."
-
-    # ── CATCH-ALL ─────────────────────────────────────────────────────────
-    if "✅" in raw: return "Done."
-    # Instead of reading JSON off the screen, just give a generic acknowledgement
-    if "{" in raw or "[" in raw:
-        return "I've pulled that up for you on the screen."
-    first_line = raw.split("\n")[0].strip()[:100]
-    return first_line if first_line else "Task complete."
+    # ── WEATHER / SEARCH / FALLBACK — Natural summary ─────────────────────
+    return await asyncio.to_thread(_summarize_with_llm, "assistant response", query, raw, 4)
 
 
 @app.post("/agent/execute")
@@ -1835,17 +1867,29 @@ async def _agent_execute_events(command: str, session: Session, raw: bool = Fals
                     if i in consumed_steps:
                         continue
 
-                    # 1. INSTANT UI UPDATE: Send raw data to the screen immediately
-                    yield await _emit({"event": "result", "message": str(res)}, raw)
+                    # 1. Natural-language summary for read/list results (inbox, calendar, tasks)
+                    do_sum, domain_lbl, sum_icon = _should_summarize_read(agent_key, str(res))
+                    if do_sum:
+                        summary_text = await asyncio.to_thread(
+                            _summarize_with_llm, domain_lbl, q, str(res), 6
+                        )
+                        display_msg = f"{sum_icon} {summary_text}" if summary_text else str(res)
+                        yield await _emit({"event": "result", "message": display_msg}, raw)
+                        if tts_enabled and summary_text:
+                            import tts
+                            tts.speak(summary_text)
+                    else:
+                        # 1. INSTANT UI UPDATE: Send result to screen
+                        yield await _emit({"event": "result", "message": str(res)}, raw)
 
-                    # 2. SMART TTS VOICE: Generate and speak the humanized response
-                    if tts_enabled:
-                        voice_out = await generate_smart_voice_response(agent_key, step.get('action_name', ''), q, str(res))
-                        import tts
-                        if hasattr(voice_out, '__iter__') and not isinstance(voice_out, str):
-                            tts.speak_stream(voice_out)
-                        else:
-                            tts.speak(voice_out)
+                        # 2. SMART TTS VOICE: Generate and speak the humanized response
+                        if tts_enabled:
+                            voice_out = await generate_smart_voice_response(agent_key, step.get('action', ''), q, str(res))
+                            import tts
+                            if hasattr(voice_out, '__iter__') and not isinstance(voice_out, str):
+                                tts.speak_stream(voice_out)
+                            else:
+                                tts.speak(voice_out)
 
                 else:
                     if step.get("action") == "INPUT_REPLAY":

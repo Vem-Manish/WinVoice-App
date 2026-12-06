@@ -107,7 +107,44 @@ Q3 Revenue grew by 15%.
 Task: summarize it and write down the summary in a new document called sales report
 {"steps":[{"action":"create_doc","data":{"title":"Sales Report"}},{"action":"append_to_doc","data":{"doc_name":"Sales Report","text":"[PIPED_DATA]"}}]}
 
+User: [CONTEXT DATA FROM PREVIOUS STEP]
+Total Q1 sales were $185,000.
+Task: write down the summary into the results doc
+{"steps":[{"action":"append_to_doc","data":{"doc_name":"Results","text":"[PIPED_DATA]"}}]}
+
 """
+
+
+def _clean_doc_title(raw_title: str) -> str:
+    """Clean filler articles and trailing doc/document suffixes when resolving/creating titles."""
+    import re as _re
+    clean = (raw_title or "").strip().strip('"').strip("'").rstrip(".,").strip()
+    clean = _re.sub(r'^(?:the|my|a|an|existing)\s+', '', clean, flags=_re.IGNORECASE).strip()
+    for noise in (" google document", " google doc", " document", " doc", " file"):
+        if clean.lower().endswith(noise) and len(clean) > len(noise):
+            clean = clean[: -len(noise)].strip()
+            break
+    return clean.title() if clean and clean.islower() else clean
+
+
+def _merge_piped_text(llm_text: str, piped_context: str) -> str:
+    """Substitute [PIPED_DATA] without ever duplicating context the LLM already copied."""
+    if not piped_context:
+        return llm_text
+    t = (llm_text or "").strip()
+    if "[PIPED_DATA]" in t:
+        return t.replace("[PIPED_DATA]", piped_context)
+    if not t or t.upper().startswith("SEARCH_WEB:"):
+        return piped_context
+    t_lower = t.lower()
+    p_lower = piped_context.lower()
+    # If the model already copied lines/prefix of piped_context, return piped_context once cleanly
+    sample_lines = [ln.strip().lower() for ln in piped_context.splitlines() if len(ln.strip()) > 15][:5]
+    if p_lower[:60] in t_lower or t_lower[:60] in p_lower or any(ln in t_lower for ln in sample_lines):
+        return piped_context
+    if len(t) >= 40:
+        return piped_context
+    return f"{t}\n\n{piped_context}"
 
 
 def _fix_wrapper(plan: dict) -> dict:
@@ -163,6 +200,7 @@ class DocsAgent:
         self.session = session
 
     def run(self, query: str, status_callback=None, piped_context: str = None) -> str:
+        import re as _re
         q = query.strip()
         if status_callback: status_callback("Analyzing Document Intent...")
 
@@ -170,30 +208,28 @@ class DocsAgent:
         if "[CONTEXT DATA FROM PREVIOUS STEP" in query:
             if "[TASK]" in query:
                 parts = query.split("[TASK]", 1)
-                # Everything before [TASK] is context (except the marker itself)
                 piped_context = parts[0].split("]\n")[-1].strip()
-                # Update 'q' so the LLM ONLY sees the clean task instruction (prevents hallucination)
+                # Strip router pipeline separator headers before writing to a document
+                piped_context = _re.sub(
+                    r'(?:^|\n)---\s*DATA FROM STEP\s+\d+\s*---\s*\n?',
+                    '\n',
+                    piped_context,
+                ).strip()
                 q = parts[1].strip()
-                
-                # Strip user context noise from the task instruction if present
                 if "[User Context" in q:
                     q = q.split("\n")[-1].strip()
 
-        # ── Deterministic pre-parse: "create X and write/add Y" ──────────
-        # Ollama (local model) often ignores multi-step instructions.
-        # We catch the most common pattern here before calling the AI.
-        import re as _re
+        self._allow_create = bool(
+            _re.search(r'\b(create|make|new\s+(?:google\s+)?doc(?:ument)?|start\s+(?:a\s+)?new)\b', q, _re.IGNORECASE)
+        )
 
         # ── Fast-path: append-only (no create) ───────────────────────────
-        # If the query says "add/write/append to [doc]" without "create", skip
-        # the create+write path entirely so we don't accidentally create a
-        # duplicate document. Let the LLM handle it directly.
         _is_append_only = (
-            not _re.search(r'\b(create|make|new doc|new document)\b', q, _re.IGNORECASE)
-            and _re.search(r'\b(add|append|write|put|include)\b.+\b(to|in|into)\b.+\b(doc|document)\b', q, _re.IGNORECASE)
+            not self._allow_create
+            and _re.search(r'\b(add|append|write|put|include|save|insert|update)\b.+\b(to|in|into|inside)\b', q, _re.IGNORECASE)
         )
         if _is_append_only:
-            pass  # Fall through to LLM path below
+            pass  # Check direct piped fast-path or LLM path below
         else:
             # Pattern: "create [a/new] doc[ument] [called/named] <TITLE> and write/add/put <CONTENT>"
             _create_write = _re.search(
@@ -204,15 +240,8 @@ class DocsAgent:
                 q, _re.IGNORECASE
             )
             if _create_write and "sheet" not in q.lower():
-                raw_title = _create_write.group(1).strip().rstrip('.,')
+                title = _clean_doc_title(_create_write.group(1)).title()
                 raw_content = _create_write.group(2).strip().rstrip('.,')
-                # Clean noise words from title
-                for noise in (' document', ' google doc', ' doc', ' file'):
-                    if raw_title.lower().endswith(noise):
-                        raw_title = raw_title[:-len(noise)].strip()
-                # Title-case the title
-                title = raw_title.title()
-                # Determine if content needs a web search
                 _SEARCH_TRIGGERS = (
                     'latest', 'current', 'today', 'news', 'price', 'prices',
                     'result', 'results', 'score', 'scores', 'status', 'update',
@@ -221,12 +250,9 @@ class DocsAgent:
                 )
                 needs_search = any(w in raw_content.lower() for w in _SEARCH_TRIGGERS)
                 text = f"SEARCH_WEB: {raw_content}" if needs_search else raw_content
-                
+
                 if piped_context:
-                    if "[PIPED_DATA]" in text:
-                        text = text.replace("[PIPED_DATA]", piped_context)
-                    else:
-                        text += f"\n\n{piped_context}"
+                    text = _merge_piped_text(text, piped_context)
 
                 steps = [
                     {"action": "create_doc", "data": {"title": title}},
@@ -235,24 +261,27 @@ class DocsAgent:
                 return self._run_steps(steps, status_callback)
 
         # ── For append-only + piped data: skip LLM entirely ──────────────
-        # We already know the doc name (from query) and data (from piped_context).
-        # No need to call the LLM — build the step directly.
         if _is_append_only and piped_context:
-            import re as _re2
-            # Extract doc name from query like "add X to the Wrap Up document"
-            doc_match = _re2.search(
-                r'\b(?:to|in|into)\s+(?:the\s+)?["\']?([a-zA-Z0-9 _\-]+?)["\']?\s+(?:doc(?:ument)?|google doc)\b',
-                q, _re2.IGNORECASE
+            doc_match = _re.search(
+                r'\b(?:to|in|into|inside)\s+(?:the\s+|my\s+)?["\']?([a-zA-Z0-9 _\-]+?)["\']?\s+(?:doc(?:ument)?|google doc)\b',
+                q, _re.IGNORECASE
             )
+            if not doc_match:
+                # Also match "write/put summary into Results" even without "doc" at the end
+                doc_match = _re.search(
+                    r'\b(?:to|in|into|inside)\s+(?:the\s+|my\s+)?["\']?([a-zA-Z0-9 _\-]{2,40}?)["\']?(?:\s*$|[.,!?])',
+                    q, _re.IGNORECASE
+                )
             if doc_match:
-                doc_name = doc_match.group(1).strip().title()
-                steps = [{"action": "append_to_doc", "data": {"doc_name": doc_name, "text": piped_context}}]
-                return self._run_steps(steps, status_callback)
+                doc_name = _clean_doc_title(doc_match.group(1))
+                if doc_name and doc_name.lower() not in ("it", "this", "that", "doc", "document"):
+                    steps = [{"action": "append_to_doc", "data": {"doc_name": doc_name, "text": piped_context}}]
+                    return self._run_steps(steps, status_callback)
 
         # ── LLM path: include piped_context in prompt so model can use it ──
         if piped_context:
             llm_user_prompt = (
-                f"CONTEXT DATA (use this as the content to write/append — do NOT ask for it):\n"
+                f"CONTEXT DATA (output [PIPED_DATA] in the text field — do NOT repeat this text manually):\n"
                 f"{piped_context}\n\n"
                 f"TASK: {q}\nJSON:"
             )
@@ -260,7 +289,6 @@ class DocsAgent:
             llm_user_prompt = q + "\nJSON:"
 
         raw = _call_ollama_chat(system=DOCS_SYSTEM_PROMPT, user=llm_user_prompt)
-
 
         if not raw:
             return "❌ AI returned empty response."
@@ -273,10 +301,7 @@ class DocsAgent:
                     if "data" not in step:
                         step["data"] = {}
                     if "text" in step["data"]:
-                        if "[PIPED_DATA]" in step["data"]["text"]:
-                            step["data"]["text"] = step["data"]["text"].replace("[PIPED_DATA]", piped_context)
-                        else:
-                            step["data"]["text"] += f"\n\n{piped_context}"
+                        step["data"]["text"] = _merge_piped_text(step["data"]["text"], piped_context)
                     elif step.get("action") == "process_text":
                         step["data"]["text"] = piped_context
             return self._run_steps(steps, status_callback)
@@ -284,13 +309,10 @@ class DocsAgent:
         plan = _fix_wrapper(raw)
         action = plan.get("action", "")
         data = plan.get("data", {})
-        
+
         if piped_context:
             if "text" in data:
-                if "[PIPED_DATA]" in data["text"]:
-                    data["text"] = data["text"].replace("[PIPED_DATA]", piped_context)
-                else:
-                    data["text"] += f"\n\n{piped_context}"
+                data["text"] = _merge_piped_text(data["text"], piped_context)
             elif action == "process_text":
                 data["text"] = piped_context
                 
@@ -308,18 +330,30 @@ class DocsAgent:
             action = step.get("action", "")
             data = dict(step.get("data", {}))
 
-            # Auto-fill doc_name from the previously created doc
-            if action == "append_to_doc" and last_created_title:
+            # If the user did not ask to create a new document, never blindly create one
+            # when a matching existing document already exists in Drive.
+            if action == "create_doc" and not getattr(self, "_allow_create", True):
+                cleaned_title = _clean_doc_title(data.get("title", ""))
+                existing_id = find_doc_id_by_name(self.session, cleaned_title) if cleaned_title else None
+                if existing_id:
+                    last_created_title = cleaned_title
+                    continue
+                if cleaned_title:
+                    data["title"] = cleaned_title
+
+            # Auto-fill doc_name from the previously created/resolved doc
+            if action == "append_to_doc":
                 dn = data.get("doc_name", "").lower().strip()
-                if not dn or dn in ("it", "that", "that document", "the document",
-                                    "same document", "this document"):
-                    data["doc_name"] = last_created_title
+                if last_created_title and (
+                    not dn or dn in ("it", "that", "that document", "the document", "same document", "this document")
+                    or _clean_doc_title(dn).lower() == _clean_doc_title(last_created_title).lower()
+                ):
+                    data["doc_name"] = _clean_doc_title(last_created_title) or last_created_title
 
             result = self._dispatch(action, data, status_callback)
             results.append(result)
 
             if action == "create_doc":
-                # Update canonical title from what was actually just created
                 last_created_title = data.get("title", "").strip()
 
         return "\n".join(results)

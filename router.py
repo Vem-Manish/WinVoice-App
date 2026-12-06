@@ -559,6 +559,8 @@ RULES:
 
 8. IMPORTANT: If the user asks to summarize/format/translate WITHOUT saving to a doc, use GENERAL_TASK, NOT DOCS_TASK.
 
+9. EXISTING VS NEW DOCUMENTS: Do NOT invent "new" or "create" in DOCS_TASK/SHEETS_TASK queries unless the user explicitly asked to create/make/start a new file. If the user says "write/put/add/save ... into the <Name> doc", keep it as an update/write into that existing document (e.g., "write down the summary into the results doc").
+
 
 EXAMPLES:
 
@@ -731,6 +733,21 @@ CURRENT COMMAND TO EXECUTE: go through the sales sheet, summarize it and write d
       "action": "DOCS_TASK",
       "query": "write down the summary in a new document called sales report",
       "context_from_step": 2
+    }
+  ]
+}
+
+CURRENT COMMAND TO EXECUTE: analyze the sales sheet and write down the summary into the results doc
+{
+  "steps": [
+    {
+      "action": "SHEETS_TASK",
+      "query": "analyze the sales sheet"
+    },
+    {
+      "action": "DOCS_TASK",
+      "query": "write down the summary into the results doc",
+      "context_from_step": 1
     }
   ]
 }
@@ -1110,8 +1127,35 @@ def route_intent(user_query: str, context: list[str] | None = None) -> dict:
     # Step 4.5: Fix YouTube actions (prevent misrouting to Spotify)
     steps = _fix_youtube_action(steps)
 
+    # Step 5: Never let the router invent "create/new document" when user wrote "into/in <Name> doc"
+    steps = _preserve_existing_doc_intent(user_query, steps)
+
     plan["steps"] = steps
     return plan
+
+
+def _preserve_existing_doc_intent(user_query: str, steps: list) -> list:
+    """Strip hallucinated 'new/create' from DOCS_TASK queries unless the user asked for a new doc."""
+    if re.search(r'\b(create|make|new\s+(?:google\s+)?doc(?:ument)?|start\s+(?:a\s+)?new)\b', user_query or "", re.I):
+        return steps
+    for step in steps:
+        if step.get("action") == "DOCS_TASK":
+            q = step.get("query", "")
+            q = re.sub(
+                r'\b(?:in|into)\s+a\s+new\s+(?:google\s+)?doc(?:ument)?\s+(?:called|named|titled)\s+',
+                'into the ',
+                q,
+                flags=re.I,
+            )
+            q = re.sub(
+                r'\b(?:create|make)\s+(?:a\s+)?(?:new\s+)?(?:google\s+)?doc(?:ument)?\s+(?:called|named|titled)\s+([^\s,]+(?:\s+[^\s,]+){0,4})\s+and\s+',
+                r'write into the \1 document: ',
+                q,
+                flags=re.I,
+            )
+            q = re.sub(r'\ba\s+new\s+(?:google\s+)?doc(?:ument)?\b', 'the existing document', q, flags=re.I)
+            step["query"] = q.strip()
+    return steps
 
 
 def _fix_email_replies(steps: list) -> list:
