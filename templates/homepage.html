@@ -1220,19 +1220,27 @@ body.popup-mode #app-root {
 
 .auth-body {
   flex: 1; min-height: 0;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 20px 24px; overflow-y: auto;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 16px 20px; overflow-y: auto;
 }
 
 .auth-card {
-  width: 100%; max-width: 360px; margin: 0 auto;
+  width: 100%; max-width: 360px; margin: auto;
   display: flex; flex-direction: column;
   background: rgba(13,16,24,0.88) !important;
   border: 1px solid rgba(255,255,255,0.09) !important;
   border-radius: 14px !important;
-  padding: 28px 26px !important;
+  padding: 22px 22px !important;
   box-shadow: 0 20px 50px rgba(0,0,0,0.65) !important;
   position: relative; z-index: 2; box-sizing: border-box;
+}
+@media (max-height: 620px) {
+  .auth-body { padding: 10px 16px; }
+  .auth-card { padding: 18px 20px !important; }
+  .auth-brand { margin-bottom: 12px; }
+  .auth-tabs { margin-bottom: 12px; }
+  .auth-sub { margin-bottom: 12px; font-size: 13px; }
+  .auth-hint { margin-top: 10px; }
 }
 .auth-left { width: 100%; padding: 0 !important; display: flex; flex-direction: column; background: transparent !important; }
 
@@ -2728,10 +2736,13 @@ function _dismissToast(){
   t._bar=null;
 }
 function authMsg(msg,ok){
-  const e=$('authMsg'); e.style.display='block'; e.textContent=msg;
+  const e=$('authMsg'); if(!e) return;
+  if(!msg){ e.style.display='none'; e.textContent=''; return; }
+  e.textContent=msg;
   e.style.cssText=`display:block;padding:10px 14px;border-radius:7px;font-size:.82rem;font-weight:600;margin-bottom:13px;
     background:${ok?'rgba(76,175,120,.12)':'rgba(224,85,85,.12)'};
-    color:${ok?'var(--gr)':'var(--rd)'};box-shadow:var(--dn-sm)`;
+    color:${ok?'var(--gr)':'var(--rd)'};box-shadow:var(--dn-sm);word-break:break-word;`;
+  try{ e.scrollIntoView({block:'nearest',behavior:'smooth'}); }catch(_){}
 }
 
 /* ─── CLOCK ─── */
@@ -3116,25 +3127,46 @@ function _validEmail(v){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());}
 
 $('signupForm').addEventListener('submit',async e=>{
   e.preventDefault();
+  authMsg('');
   const name=$('rn').value.trim(), email=$('re').value.trim(), pass=$('rp').value;
-  if(!name||!email||!_validEmail(email)||pass.length<6) return authMsg('Check input fields.');
-  const fd=new FormData(); fd.append('name',name); fd.append('email',email); fd.append('password',pass);
-  const d=await fetch('/signup',{method:'POST',body:fd}).then(r=>r.json()).catch(()=>({status:'error'}));
-  if(d.status==='success'){authMsg('Account created!',true); setTimeout(showLogin,1000);}
-  else authMsg(d.message||'Signup failed.');
+  if(!name||!email||!_validEmail(email)||pass.length<6) return authMsg('Check input fields (password min 6 chars).');
+  const btn=e.currentTarget.querySelector('button[type="submit"]');
+  const origHtml=btn?btn.innerHTML:'';
+  if(btn){ btn.disabled=true; btn.innerHTML='<i class="fas fa-spinner fa-spin" style="font-size:0.85rem"></i> Creating Account…'; }
+  try{
+    const fd=new FormData(); fd.append('name',name); fd.append('email',email); fd.append('password',pass);
+    const d=await fetch('/signup',{method:'POST',body:fd}).then(r=>r.json()).catch(()=>({status:'error',message:'Could not reach local server.'}));
+    if(d.status==='success'){authMsg('Account created!',true); setTimeout(showLogin,1000);}
+    else authMsg(d.message||'Signup failed.');
+  }finally{
+    if(btn){ btn.disabled=false; btn.innerHTML=origHtml; }
+  }
 });
 
 $('loginForm').addEventListener('submit',async e=>{
   e.preventDefault();
+  authMsg('');
   const email=$('loginEmail').value.trim(), pass=$('loginPass').value;
-  if(!email||!pass) return authMsg('Enter all credentials.');
-  const fd=new FormData(); fd.append('email',email); fd.append('password',pass);
-  const d=await fetch('/login',{method:'POST',body:fd}).then(r=>r.json()).catch(()=>({status:'error'}));
-  if(d.status==='success') await initApp(); else authMsg(d.message||'Invalid credentials.');
+  if(!email||!pass) return authMsg('Enter email and password.');
+  const btn=e.currentTarget.querySelector('button[type="submit"]');
+  const origHtml=btn?btn.innerHTML:'';
+  if(btn){ btn.disabled=true; btn.innerHTML='<i class="fas fa-spinner fa-spin" style="font-size:0.85rem"></i> Signing In…'; }
+  try{
+    const fd=new FormData(); fd.append('email',email); fd.append('password',pass);
+    const d=await fetch('/login',{method:'POST',body:fd}).then(r=>r.json()).catch(()=>({status:'error',message:'Could not reach local server.'}));
+    if(d.status==='success'){
+      const ok=await initApp(2);
+      if(!ok) authMsg('Signed in, but could not load profile. Please try again.');
+    }else{
+      authMsg(d.message||'Invalid credentials.');
+    }
+  }finally{
+    if(btn){ btn.disabled=false; btn.innerHTML=origHtml; }
+  }
 });
 
-function showSignup(){ $('loginBox').classList.add('hidden'); $('signupBox').classList.remove('hidden'); $('tabLogin').classList.remove('active'); $('tabSignup').classList.add('active'); }
-function showLogin(){ $('signupBox').classList.add('hidden'); $('loginBox').classList.remove('hidden'); $('tabSignup').classList.remove('active'); $('tabLogin').classList.add('active'); }
+function showSignup(){ authMsg(''); $('loginBox').classList.add('hidden'); $('signupBox').classList.remove('hidden'); $('tabLogin').classList.remove('active'); $('tabSignup').classList.add('active'); }
+function showLogin(){ authMsg(''); $('signupBox').classList.add('hidden'); $('loginBox').classList.remove('hidden'); $('tabSignup').classList.remove('active'); $('tabLogin').classList.add('active'); }
 
 /* ─── INIT ─── */
 async function initApp(retries=3){
@@ -3146,13 +3178,14 @@ async function initApp(retries=3){
     for(let attempt=0;attempt<retries;attempt++){
       me=await fetch('/me').then(r=>r.json()).catch(()=>({status:'error'}));
       if(me.status==='success') break;
+      if(me.message==='Not logged in'||me.message==='Account not found. Please sign in.') break;
       if(attempt<retries-1) await new Promise(r=>setTimeout(r,800));
     }
     if(me.status!=='success'){
       if(loader) loader.style.display='none';
       $('authScreen').classList.remove('hidden');
       $('appScreen').classList.add('hidden');
-      return;
+      return false;
     }
     curEmail=me.user.email;
     const name=me.user.username||'User';
@@ -3163,10 +3196,12 @@ async function initApp(retries=3){
     $('appScreen').classList.remove('hidden');
     if(!window.__appShellConnected){ window.setWinVoiceMode('full'); }
     loadShortcuts(); loadMacros(); loadRich(); loadPreferences(); loadCommandHistory();
+    return true;
   }catch(e){
     if(loader) loader.style.display='none';
     $('authScreen').classList.remove('hidden');
     $('appScreen').classList.add('hidden');
+    return false;
   }
 }
 

@@ -459,6 +459,15 @@ async def homepage(request: Request):
 # AUTH — USER
 # ═══════════════════════════════════════════════════════════════════════
 
+def _is_db_network_error(exc: Exception) -> bool:
+    msg = f"{type(exc).__name__} {exc}".lower()
+    return any(tok in msg for tok in (
+        "operationalerror", "interfaceerror", "could not translate host name",
+        "name or service not known", "connection refused", "timed out", "timeout",
+        "network is unreachable", "server closed the connection",
+    ))
+
+
 @app.post("/signup")
 async def signup(
         name: str = Form(...),
@@ -475,16 +484,20 @@ async def signup(
         if session.query(db.User).filter(func.lower(db.User.email) == clean_email).first():
             return {"status": "error", "message": "Email already registered"}
 
+        pw_hash = db.get_password_hash(password)
         session.add(db.User(
             username=clean_name,
             email=clean_email,
-            hashed_password=db.get_password_hash(password),
+            hashed_password=pw_hash,
         ))
         session.commit()
+        db.sync_local_user_cache(clean_name, clean_email, pw_hash)
         return {"status": "success", "message": "Account created"}
     except Exception as e:
         session.rollback()
         print(f"[Signup Error] {e}")
+        if _is_db_network_error(e):
+            return {"status": "error", "message": "Cannot reach cloud database. Check your internet connection."}
         return {"status": "error", "message": f"Signup failed: {e}"}
 
 
@@ -501,6 +514,7 @@ async def login(
         if not user or not db.verify_password(password, user.hashed_password):
             return {"status": "error", "message": "Invalid credentials"}
 
+        db.sync_local_user_cache(user.username, user.email, user.hashed_password)
         with open(CURRENT_USER_FILE, "w", encoding="utf-8") as f:
             json.dump({"email": user.email, "username": user.username}, f)
 
@@ -508,6 +522,13 @@ async def login(
         return {"status": "success", "redirect": "/homepage"}
     except Exception as e:
         print(f"[Login Error] {e}")
+        if _is_db_network_error(e):
+            cached = db.get_local_cached_user(clean_email)
+            if cached and db.verify_password(password, cached["hashed_password"]):
+                with open(CURRENT_USER_FILE, "w", encoding="utf-8") as f:
+                    json.dump({"email": cached["email"], "username": cached["username"]}, f)
+                return {"status": "success", "redirect": "/homepage"}
+            return {"status": "error", "message": "Cannot reach cloud server. Check your internet connection."}
         return {"status": "error", "message": f"Login failed: {e}"}
 
 
@@ -525,6 +546,7 @@ async def logout():
 async def me(session: Session = Depends(get_db)):
     if not os.path.exists(CURRENT_USER_FILE):
         return {"status": "error", "message": "Not logged in"}
+    email = ""
     try:
         from sqlalchemy import func
         with open(CURRENT_USER_FILE, "r", encoding="utf-8") as f:
@@ -547,6 +569,16 @@ async def me(session: Session = Depends(get_db)):
             "user": {"username": user.username, "email": user.email}
         }
     except Exception as e:
+        if _is_db_network_error(e) and email:
+            cached = db.get_local_cached_user(email)
+            if cached:
+                return {
+                    "status": "success",
+                    "email": cached["email"],
+                    "username": cached["username"],
+                    "user": {"username": cached["username"], "email": cached["email"]},
+                }
+            return {"status": "error", "message": "Cannot reach cloud server. Check your internet connection."}
         return {"status": "error", "message": str(e)}
 
 

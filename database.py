@@ -45,6 +45,9 @@ else:
     print("[DB] No DATABASE_URL found. Using local SQLite.")
     engine = create_engine(_SQLITE_URL, connect_args={"check_same_thread": False})
 
+_using_sqlite = engine.url.drivername.startswith("sqlite")
+_local_engine = engine if _using_sqlite else create_engine(_SQLITE_URL, connect_args={"check_same_thread": False})
+LocalSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=_local_engine)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -70,6 +73,46 @@ class Shortcut(Base):
 def init_db():
     # This creates the tables in the Cloud DB automatically!
     Base.metadata.create_all(bind=engine)
+    if _local_engine is not engine:
+        Base.metadata.create_all(bind=_local_engine)
+
+
+def sync_local_user_cache(username: str, email: str, hashed_password: str) -> None:
+    """Cache verified cloud credentials in local SQLite for temporary offline login fallback."""
+    if not email or not (hashed_password or "").strip():
+        return
+    clean_email = email.strip().lower()
+    s = LocalSessionLocal()
+    try:
+        Base.metadata.create_all(bind=_local_engine)
+        u = s.query(User).filter(User.email == clean_email).first()
+        if u:
+            u.username = username
+            u.hashed_password = hashed_password
+        else:
+            s.add(User(username=username, email=clean_email, hashed_password=hashed_password))
+        s.commit()
+    except Exception:
+        s.rollback()
+    finally:
+        s.close()
+
+
+def get_local_cached_user(email: str):
+    """Look up a previously synced local user record; returns detached (username, email, hashed_password) or None."""
+    if not email:
+        return None
+    clean_email = email.strip().lower()
+    s = LocalSessionLocal()
+    try:
+        u = s.query(User).filter(User.email == clean_email).first()
+        if u and (u.hashed_password or "").strip():
+            return {"username": u.username, "email": u.email, "hashed_password": u.hashed_password}
+        return None
+    except Exception:
+        return None
+    finally:
+        s.close()
 
 
 def _pw_bytes(password: str) -> bytes:
