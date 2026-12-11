@@ -19,48 +19,50 @@ def _load_google_session():
         return json.load(f)
 
 
-def _scheduled_email_loop(interval: int = 30):
+def _scheduled_email_loop(interval: int = 60):
     while True:
         try:
-            session = _load_google_session()
-            if session:
-                from tools import send_email, refresh_token_if_needed, save_session
-                try:
-                    refresh_token_if_needed(session)
-                    save_session(session)
-                except Exception as e:
-                    print(f"[Scheduler] Token refresh failed: {e}")
-                from_addr = session.get("user", {}).get("email", "")
-                for item in due_scheduled_emails():
+            due = due_scheduled_emails()
+            if due:
+                session = _load_google_session()
+                if session:
+                    from tools import send_email, refresh_token_if_needed
                     try:
-                        send_email(
-                            session, from_addr, item["to_addr"], item.get("subject") or "",
-                            item.get("body_html") or "", attachments=item.get("attachments", []),
-                        )
-                        mark_scheduled_email(item["id"], "sent")
+                        refresh_token_if_needed(session)
                     except Exception as e:
-                        mark_scheduled_email(item["id"], "error", str(e))
+                        print(f"[Scheduler] Token refresh failed: {e}")
+                    from_addr = session.get("user", {}).get("email", "")
+                    for item in due:
+                        try:
+                            send_email(
+                                session, from_addr, item["to_addr"], item.get("subject") or "",
+                                item.get("body_html") or "", attachments=item.get("attachments", []),
+                            )
+                            mark_scheduled_email(item["id"], "sent")
+                        except Exception as e:
+                            mark_scheduled_email(item["id"], "error", str(e))
         except Exception as e:
             print(f"[Scheduler] scheduled email loop error: {e}")
         time.sleep(interval)
 
 
-def _token_validation_loop(interval: int = 300):  # Every 5 minutes
-    """Proactively validate and refresh Google tokens."""
+def _token_validation_loop(interval: int = 1200):  # Every 20 minutes (access tokens last 60m)
+    """Proactively validate and refresh Google tokens only when near expiry."""
     while True:
+        time.sleep(interval)
         try:
             session = _load_google_session()
             if session:
-                from tools import refresh_token_if_needed, save_session
-                try:
-                    refresh_token_if_needed(session)
-                    save_session(session)
-                    # If we got here the token is valid (or was silently refreshed)
-                except Exception as e:
-                    print(f"[Token] Validation/refresh failed: {e}")
+                tokens = session.get("tokens", {})
+                expires_at = tokens.get("expires_at")
+                if expires_at is None or (expires_at - time.time() <= 300):
+                    from tools import refresh_token_if_needed
+                    try:
+                        refresh_token_if_needed(session)
+                    except Exception as e:
+                        print(f"[Token] Validation/refresh failed: {e}")
         except Exception as e:
             print(f"[Token Validator] error: {e}")
-        time.sleep(interval)
 
 
 def start_background_jobs():

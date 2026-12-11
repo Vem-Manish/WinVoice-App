@@ -91,8 +91,27 @@ def _get_oww():
         if not MODEL_FILE.exists():
             return None, None, f"Model file not found: {MODEL_FILE}"
         try:
-            from openwakeword.model import Model
-            _oww = Model(wakeword_models=[str(MODEL_FILE)])
+            import onnxruntime as ort
+            ort.set_default_logger_severity(3)
+            _orig_so = ort.SessionOptions
+
+            def _quiet_session_options(*args, **kwargs):
+                so = _orig_so(*args, **kwargs)
+                so.intra_op_num_threads = 1
+                so.inter_op_num_threads = 1
+                try:
+                    so.add_session_config_entry("session.intra_op.allow_spinning", "0")
+                    so.add_session_config_entry("session.inter_op.allow_spinning", "0")
+                except Exception:
+                    pass
+                return so
+
+            ort.SessionOptions = _quiet_session_options
+            try:
+                from openwakeword.model import Model
+                _oww = Model(wakeword_models=[str(MODEL_FILE)])
+            finally:
+                ort.SessionOptions = _orig_so
             _model_key = list(_oww.models.keys())[0]
             print(f"[VoiceAuth] Wake model loaded: '{_model_key}'  threshold={WAKE_THRESHOLD}")
             return _oww, _model_key, None
@@ -305,9 +324,9 @@ def _condition_wake_frame(pcm_i16, noise_floor: float):
         return pcm_i16, 0.0, noise_floor
     f = f - float(np.mean(f))
     rms = float(np.sqrt(np.mean(f * f)))
-    # Slowly adapt noise floor only during quiet intervals
-    if rms < max(120.0, noise_floor * 1.4):
-        noise_floor = 0.94 * noise_floor + 0.06 * rms
+    # Smoothly adapt noise floor during quiet / steady ambient noise intervals
+    if rms < max(160.0, noise_floor * 1.5):
+        noise_floor = 0.90 * noise_floor + 0.10 * rms
     speech_gate = max(WAKE_MIN_RMS, noise_floor * 1.55)
     if rms > speech_gate and rms < 1800.0:
         gain = min(4.0, 1800.0 / rms)
@@ -366,12 +385,16 @@ class WakeWordListener:
         print(f"[WakeWord] Listening for '{WAKE_WORD}'… (threshold={WAKE_THRESHOLD}, cum={WAKE_CUMULATIVE_MIN})")
 
         RING_CHUNKS = int((RATE * 1.8) / CHUNK)
+        SILENCE_HANG_FRAMES = 16         # 1.28s trailing ONNX evaluation after sound drops
         audio_buffer = deque(maxlen=RING_CHUNKS)
         score_window = deque(maxlen=4)   # 320ms sliding window for sustained utterances
         rms_window = deque(maxlen=8)     # 640ms energy gate window
-        noise_floor = 25.0
+        pre_roll = deque(maxlen=4)       # 320ms pre-speech lookback when resuming from idle silence
+        noise_floor = 45.0
         cooldown_until = 0.0
         was_paused = False
+        hang_frames = 0
+        was_quiet_gated = False
 
         try:
             while self._running:
@@ -410,6 +433,9 @@ class WakeWordListener:
                     audio_buffer.clear()
                     score_window.clear()
                     rms_window.clear()
+                    pre_roll.clear()
+                    hang_frames = 0
+                    was_quiet_gated = False
 
                 now = time.monotonic()
                 audio_buffer.append(raw)
@@ -419,6 +445,29 @@ class WakeWordListener:
 
                 # Keep reading continuously during cooldown (non-blocking) to avoid PortAudio overflows
                 if now < cooldown_until:
+                    continue
+
+                # Idle silence gate: skip continuous ONNX inference during extended dead silence
+                # while keeping 320ms pre-roll and 1.28s trailing hangover so wake words never clip.
+                silence_resume_gate = max(WAKE_MIN_RMS * 0.9, noise_floor * 1.40)
+                if frame_rms >= silence_resume_gate:
+                    if was_quiet_gated:
+                        for pre_pcm in pre_roll:
+                            oww.predict(pre_pcm)
+                        pre_roll.clear()
+                        was_quiet_gated = False
+                    hang_frames = SILENCE_HANG_FRAMES
+                elif hang_frames > 0:
+                    hang_frames -= 1
+                else:
+                    if not was_quiet_gated:
+                        try:
+                            oww.reset()
+                        except Exception:
+                            pass
+                        score_window.clear()
+                        was_quiet_gated = True
+                    pre_roll.append(cond_pcm)
                     continue
 
                 preds = oww.predict(cond_pcm)

@@ -2745,15 +2745,42 @@ function authMsg(msg,ok){
   try{ e.scrollIntoView({block:'nearest',behavior:'smooth'}); }catch(_){}
 }
 
-/* ─── CLOCK ─── */
+/* ─── CLOCK & VISIBILITY STATE ─── */
+let _winVisible = !document.hidden;
+let _timerPollHandle = null;
+let _hasActiveTimers = false;
+
+function _stopNeuralCanvas(){
+  if(typeof _neuralRAF !== 'undefined' && _neuralRAF){
+    cancelAnimationFrame(_neuralRAF);
+    _neuralRAF = null;
+  }
+}
+
+function _setWinVisible(vis){
+  _winVisible = !!vis;
+  if(_winVisible){
+    tick();
+    refreshTimers();
+    if(typeof curMode !== 'undefined' && curMode !== 'popup' && !$('appScreen')?.classList.contains('hidden')){
+      loadRich();
+    }
+  } else {
+    _stopNeuralCanvas();
+    if(_timerPollHandle){ clearTimeout(_timerPollHandle); _timerPollHandle = null; }
+  }
+}
+document.addEventListener('visibilitychange', () => _setWinVisible(!document.hidden));
+
 function tick(){
+  if(!_winVisible) return;
   const now = new Date();
   const full = now.toLocaleString('en-IN',{weekday:'short',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:true});
   const short = now.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:true});
   $('clockEl').textContent = full;
   const ptb = $('ptbClock'); if(ptb) ptb.textContent = short;
 }
-setInterval(tick,1000); tick();
+setInterval(tick,15000); tick();
 
 /* ── Popup titlebar window controls ── */
 function ptbMinimize(){
@@ -2775,17 +2802,26 @@ function _fmtCountdown(secs){
   if(h>0) return `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
   return `${m}:${String(s).padStart(2,'0')}`;
 }
+function _scheduleNextTimerPoll(){
+  if(_timerPollHandle){ clearTimeout(_timerPollHandle); _timerPollHandle = null; }
+  if(!_winVisible) return;
+  const delay = _hasActiveTimers ? 3000 : 20000;
+  _timerPollHandle = setTimeout(refreshTimers, delay);
+}
 async function refreshTimers(){
+  if(!_winVisible) return;
   try{
     const r=await fetch('/timers');
     const d=await r.json();
     const widget=$('timerWidget');
     const cards=$('timerList');
-    if(!widget||!cards) return;
+    if(!widget||!cards){ _hasActiveTimers=false; _scheduleNextTimerPoll(); return; }
     const timers=(d.timers||[]).filter(t=>t.remaining>0);
+    _hasActiveTimers = timers.length > 0;
     if(timers.length===0){
       widget.classList.remove('has-timers');
       cards.innerHTML='';
+      _scheduleNextTimerPoll();
       return;
     }
     widget.classList.add('has-timers');
@@ -2808,8 +2844,8 @@ async function refreshTimers(){
       </div>`;
     }).join('<div style="height:24px"></div>');
   }catch(e){}
+  _scheduleNextTimerPoll();
 }
-setInterval(refreshTimers,3000);
 refreshTimers();
 
 /* ─── THEME ─── */
@@ -2862,6 +2898,7 @@ function openDrawer(){
 function closeDrawer(){
   if (_oauthPoll) { clearInterval(_oauthPoll); _oauthPoll = null; }
   _drawerOpen = false;
+  _stopNeuralCanvas();
   requestAnimationFrame(function(){
     $('drawer').classList.remove('open');
     $('drawerOverlay').classList.remove('open');
@@ -2872,6 +2909,7 @@ function closeDrawer(){
   });
 }
 function dTab(n){
+  if(n!==5) _stopNeuralCanvas();
   requestAnimationFrame(function(){
     [0,1,2,3,4,5,6,7].forEach(function(i){
       var b=$('dtn'+i); if(b) b.classList.toggle('act', _drawerOpen && i===n);
@@ -3295,6 +3333,9 @@ window.addEventListener('DOMContentLoaded',async()=>{
 
   // ── ELECTRON IPC LISTENERS ──
   if (window.electronAPI) {
+    if (window.electronAPI.onVisibilityChange) {
+      window.electronAPI.onVisibilityChange(visible => _setWinVisible(visible));
+    }
     window.electronAPI.onModeChange(mode => {
       window.setWinVoiceMode(mode);
     });
@@ -4177,8 +4218,10 @@ async function savePassword(){
 }
 async function logout(){ await fetch('/logout',{method:'POST'}); window.location.reload(); }
 
-/* ─── AUTO REFRESH ─── */
-setInterval(()=>{ if(!document.hidden) loadRich(); }, 6000);
+/* ─── AUTO REFRESH (only while visible & full dashboard active) ─── */
+setInterval(()=>{
+  if(_winVisible && curMode !== 'popup' && !$('appScreen')?.classList.contains('hidden')) loadRich();
+}, 10000);
 
 /* ─── AUDIO SPECTRUM WAVEFORM & VOICE PULSE ─── */
 let _waveInterval=null;
@@ -4457,6 +4500,7 @@ function _initNeuralCanvas(nodes){
   }
 
   function draw(){
+    if(!_winVisible || !_drawerOpen){ _neuralRAF=null; return; }
     ctx.clearRect(0,0,cv.width,cv.height);
 
     // Draw background subtle grid or particles if desired, but keep it clean

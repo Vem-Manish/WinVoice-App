@@ -51,8 +51,8 @@
     },
     "extraResources": [
       {
-        "from": "dist/winvoice_server.exe",
-        "to": "winvoice_server.exe"
+        "from": "dist/winvoice_server",
+        "to": "winvoice_server"
       },
       "hey_win_voice.onnx"
     ]

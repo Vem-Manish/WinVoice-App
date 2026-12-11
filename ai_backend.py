@@ -5,27 +5,50 @@ import os
 from app_paths import load_app_env
 
 load_app_env()
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
-OLLAMA_MODEL    = os.getenv("OLLAMA_MODEL",    "qwen2.5:7b")
+OLLAMA_BASE_URL   = os.getenv("OLLAMA_BASE_URL",   "http://127.0.0.1:11434")
+OLLAMA_MODEL      = os.getenv("OLLAMA_MODEL",      "qwen2.5:7b")
+OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "10m")
+
+import threading
+import time
+_last_ollama_activity = 0.0
+_warmup_lock = threading.Lock()
 
 
-def initialize_ai(api_key=None):
-    """No-op for compatibility. Verifies Ollama is reachable."""
+def initialize_ai(api_key=None, warmup=True):
+    """Verifies Ollama is reachable and optionally pre-warms model."""
     try:
         r = requests.get(f"{OLLAMA_BASE_URL}/api/tags", timeout=5)
         r.raise_for_status()
-        # Pre-warm: load the model into RAM now so first real query is fast
-        _warm_up_model()
-        print(f"✅ Custom WinVoice AI connected: {ROUTER_MODEL}")
+        if warmup:
+            _warm_up_model()
+        print(f"✅ Custom WinVoice AI connected: {ROUTER_MODEL} (keep_alive={OLLAMA_KEEP_ALIVE})")
     except Exception as e:
         print(f"⚠️  Ollama not reachable at {OLLAMA_BASE_URL}: {e}")
 
 
+def warmup_if_needed():
+    """Non-blocking-friendly warmup triggered when UI opens or speech starts."""
+    global _last_ollama_activity
+    now = time.monotonic()
+    if now - _last_ollama_activity < 480:
+        return
+    if not _warmup_lock.acquire(blocking=False):
+        return
+    try:
+        if time.monotonic() - _last_ollama_activity < 480:
+            return
+        _warm_up_model()
+    finally:
+        _warmup_lock.release()
+
+
 def _warm_up_model():
     """
-    Pre-loads both models into Ollama RAM so first real query has zero cold-start.
-    Called once at startup from initialize_ai().
+    Pre-loads active model into Ollama RAM with bounded idle expiry (OLLAMA_KEEP_ALIVE)
+    so Ollama automatically releases memory after extended user inactivity.
     """
+    global _last_ollama_activity
     for model in set([OLLAMA_MODEL, ROUTER_MODEL]):
         try:
             requests.post(
@@ -34,11 +57,12 @@ def _warm_up_model():
                     "model": model,
                     "messages": [{"role": "user", "content": "hi"}],
                     "stream": False,
-                    "keep_alive": "30m",   # keep in RAM for 30 minutes
+                    "keep_alive": OLLAMA_KEEP_ALIVE,
                     "options": {"num_predict": 1, "temperature": 0}
                 },
                 timeout=30
             )
+            _last_ollama_activity = time.monotonic()
             if model == ROUTER_MODEL:
                 print(f"[Ollama] Warmed up custom router: {model}")
         except Exception:
@@ -69,7 +93,7 @@ def call_gemini_smart(prompt: str, system_prompt: str = None) -> dict:
         ],
         "format": "json",
         "stream": False,
-        "keep_alive": -1,
+        "keep_alive": OLLAMA_KEEP_ALIVE,
         "options": {
             "temperature": 0,
             "num_predict": 512,   # Reduced from 2048: prevents huge VRAM buffer allocation which causes CPU swapping/lag
@@ -77,12 +101,14 @@ def call_gemini_smart(prompt: str, system_prompt: str = None) -> dict:
         }
     }
     try:
+        global _last_ollama_activity
         response = requests.post(
             f"{OLLAMA_BASE_URL}/api/chat",
             json=payload,
             timeout=150  # raised: large context windows take longer on local hardware
         )
         response.raise_for_status()
+        _last_ollama_activity = time.monotonic()
         text = response.json()["message"]["content"].strip()
         print(f"\n[DEBUG SMART ROUTER OUTPUT]:\n{text}\n")
         return _parse_json(text)
@@ -107,7 +133,7 @@ def _call_ollama_chat(system: str, user: str) -> dict:
         ],
         "format": "json",
         "stream": False,
-        "keep_alive": -1,
+        "keep_alive": OLLAMA_KEEP_ALIVE,
         "options": {
             "temperature": 0,
             "num_predict": 1024,
@@ -116,12 +142,14 @@ def _call_ollama_chat(system: str, user: str) -> dict:
     }
 
     try:
+        global _last_ollama_activity
         response = requests.post(
             f"{OLLAMA_BASE_URL}/api/chat",
             json=payload,
             timeout=60
         )
         response.raise_for_status()
+        _last_ollama_activity = time.monotonic()
         text = response.json()["message"]["content"].strip()
         print(f"\n[DEBUG RAW OUTPUT]:\n{text}\n")
         return _parse_json(text)
@@ -140,7 +168,7 @@ def call_ollama_raw(prompt: str) -> str:
         "model": OLLAMA_MODEL,
         "messages": [{"role": "user", "content": prompt}],
         "stream": False,
-        "keep_alive": -1,
+        "keep_alive": OLLAMA_KEEP_ALIVE,
         "options": {
             "temperature": 0.4,
             "num_predict": 2048,
@@ -148,8 +176,10 @@ def call_ollama_raw(prompt: str) -> str:
         }
     }
     try:
+        global _last_ollama_activity
         r = requests.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload, timeout=60)
         r.raise_for_status()
+        _last_ollama_activity = time.monotonic()
         return r.json().get("message", {}).get("content", "").strip()
     except Exception as e:
         print(f"\n[Ollama Raw Error] {e}")
@@ -162,7 +192,7 @@ def call_ollama_raw_stream(prompt: str, system: str = ""):
         "model": OLLAMA_MODEL,
         "messages": [{"role": "user", "content": prompt}],
         "stream": True,
-        "keep_alive": -1,
+        "keep_alive": OLLAMA_KEEP_ALIVE,
         "options": {
             "temperature": 0.4,
             "num_predict": 2048,
@@ -170,8 +200,10 @@ def call_ollama_raw_stream(prompt: str, system: str = ""):
         }
     }
     try:
+        global _last_ollama_activity
         with requests.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload, timeout=60, stream=True) as r:
             r.raise_for_status()
+            _last_ollama_activity = time.monotonic()
             for line in r.iter_lines():
                 if line:
                     chunk = json.loads(line)

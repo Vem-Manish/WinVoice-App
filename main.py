@@ -6,16 +6,23 @@ for _s in (_sys.stdout, _sys.stderr):
         except Exception: pass
 del _sys, _s
 
+import os
+# Cap native BLAS/OMP/ONNX thread pools early to prevent 1GB+ virtual memory reservations
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
+os.environ.setdefault("ORT_LOGGING_LEVEL", "3")
+
 from fastapi import FastAPI, Request, Depends, Form
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
-import memory_store
 
 import database as db
 import subprocess
-import os
+import gc
 import json
 import time
 import threading
@@ -82,6 +89,7 @@ _db_cache = {
 
 _command_lock = None  # initialised in lifespan after asyncio is available
 _wake_event = None    # initialised in lifespan after asyncio is available (BUG-7)
+_notif_event = None   # signals SSE /notifications/stream with zero polling
 _rich_update_lock: "asyncio.Lock | None" = None  # initialised in lifespan (PERF-3)
 _reset_saved_task = None  # tracks the last _reset_saved task (MED-15)
 _macro_recording = {"name": None, "steps": []}
@@ -91,9 +99,10 @@ from contextlib import asynccontextmanager
 
 @asynccontextmanager
 async def lifespan(app_instance):
-    global _command_lock, _wake_event, _rich_update_lock
+    global _command_lock, _wake_event, _notif_event, _rich_update_lock
     _command_lock = asyncio.Lock()       # safe to create here — event loop is running
     _wake_event = asyncio.Event()        # BUG-7: moved here so event loop exists
+    _notif_event = asyncio.Event()
     _rich_update_lock = asyncio.Lock()   # PERF-3: prevents dashboard cache race
     loop = asyncio.get_event_loop()
     try:
@@ -105,75 +114,34 @@ async def lifespan(app_instance):
     except Exception as e:
         print(f"[State] Startup skipped: {e}")
 
-    # 1. Warm up Ollama in background
+    # 1. Check Ollama (skip forced 4.7GB model warmup when auto-started --hidden at login)
     def _init_ollama():
         try:
             from ai_backend import initialize_ai
-            initialize_ai()
+            is_hidden = os.getenv("WINVOICE_HIDDEN") == "1"
+            initialize_ai(warmup=not is_hidden)
         except Exception as e:
             print(f"[Ollama] Init error: {e}")
 
     loop.run_in_executor(None, _init_ollama)
 
-    # 1.5 Warm up Vector Database (RAG Memory)
-    # Delayed by 4s so chromadb's internal numpy import doesn't race with
-    # Whisper's numpy import (both starting simultaneously caused NDArray crash)
-    def _init_memory_delayed():
-        import time as _t
-        _t.sleep(4)
-        memory_store.init_memory()
-
-    loop.run_in_executor(None, _init_memory_delayed)
-
-    # 2. Microphone calibration + Whisper preload in background
+    # 2. Microphone calibration (Whisper stays lazy unless explicitly forced)
     try:
         import voice
         loop.run_in_executor(None, voice.calibrate)
-        try:
-            loop.run_in_executor(None, voice.preload_whisper)
-        except Exception:
-            pass  # Whisper optional
-        print("[Voice] Calibration + Whisper preload started")
+        if os.getenv("VOICE_STT_ENGINE", "google").lower() == "whisper":
+            try:
+                loop.run_in_executor(None, voice.preload_whisper)
+            except Exception:
+                pass
+        print("[Voice] Calibration started (Whisper lazy)")
     except Exception as e:
         print(f"[Voice] Calibration skipped: {e}")
 
-    # 3. Token auto-refresh background job
-
-    # 4. Ollama keep-alive — ping every 20 min so model stays in RAM
-    # Without this, Ollama unloads after 10min of inactivity and next command
-    # pays the full cold-start penalty again (~3-4s)
-    def _ollama_keepalive():
-        import time as _time
-        while True:
-            _time.sleep(4 * 60)  # every 4 minutes
-            try:
-                from ai_backend import OLLAMA_BASE_URL, OLLAMA_MODEL, ROUTER_MODEL
-                for mdl in set([OLLAMA_MODEL, ROUTER_MODEL]):
-                    requests.post(
-                        f"{OLLAMA_BASE_URL}/api/chat",
-                        json={
-                            "model": mdl,
-                            "messages": [{"role": "user", "content": "ping"}],
-                            "stream": False,
-                            "keep_alive": "30m",
-                            "options": {"num_predict": 1, "temperature": 0}
-                        },
-                        timeout=10
-                    )
-            except Exception:
-                pass
-
-    threading.Thread(target=_ollama_keepalive, daemon=True, name="OllamaKeepAlive").start()
-
-    # 5. Start wake-word background listener (mic always-on in background)
-    # When "Hey WinVoice" is detected it POSTs to /wake/trigger which fires
-    # the SSE stream that Electron's main.js listens to, showing the popup.
-    # NOTE: We wait 5 seconds before starting so that numpy is fully initialised
-    # by Whisper / memory_store before voice_auth also tries to import it.
-    # Starting them simultaneously causes a "NDArray circular import" crash.
+    # 3. Start wake-word background listener (mic always-on in background)
     def _start_wake_word():
         try:
-            time.sleep(5)   # let numpy finish loading across all other modules first
+            time.sleep(1.5)
             import voice_auth
             listener = voice_auth.WakeWordListener(on_wake=lambda: None)
             listener.start()
@@ -182,6 +150,13 @@ async def lifespan(app_instance):
             print(f"[WakeWord] Could not start listener: {e}")
 
     threading.Thread(target=_start_wake_word, daemon=True, name="WakeWordStarter").start()
+
+    # 4. Gentle startup memory compaction once init settles
+    def _post_boot_gc():
+        time.sleep(8)
+        gc.collect()
+
+    threading.Thread(target=_post_boot_gc, daemon=True, name="BootGC").start()
 
     yield
 
@@ -428,9 +403,25 @@ async def shell_popup():
 # (asyncio.Event() created before the event loop exists at module import time)
 
 
+def _trigger_ollama_warmup():
+    try:
+        from ai_backend import warmup_if_needed
+        threading.Thread(target=warmup_if_needed, daemon=True, name="OllamaWarmup").start()
+    except Exception:
+        pass
+
+
+@app.post("/ai/warmup")
+async def ai_warmup():
+    _trigger_ollama_warmup()
+    return {"ok": True}
+
+
 @app.post("/wake/trigger")  # called by voice_auth when wake fires
 async def wake_trigger():
-    _wake_event.set()
+    if _wake_event:
+        _wake_event.set()
+    _trigger_ollama_warmup()
     return {"ok": True}
 
 
@@ -1802,8 +1793,12 @@ async def _agent_execute_events(command: str, session: Session, raw: bool = Fals
                 # Memory recall is fire-and-forget; routing starts immediately
                 # Memory is only used by the general agent, NOT injected into router context
                 # (injecting memories into router was causing garbled responses)
+                def _recall_lazy(q_text):
+                    import memory_store as _ms
+                    return _ms.recall(q_text)
+
                 memory_task = asyncio.create_task(
-                    asyncio.to_thread(memory_store.recall, query.lower())
+                    asyncio.to_thread(_recall_lazy, query.lower())
                 )
                 
                 plan = await asyncio.to_thread(route_intent, query.lower(), context)
@@ -2369,6 +2364,7 @@ async def speech_to_text():
     immediately after /speech-to-text starts.
     """
     import voice
+    _trigger_ollama_warmup()
     try:
         loop = asyncio.get_event_loop()
         text = await loop.run_in_executor(None, voice.listen)
@@ -2502,12 +2498,11 @@ async def dashboard_rich():
     except Exception as e:
         system_data = {"error": str(e)}
 
-    # 2. ONLY REFRESH "SLOW" DATA EVERY 60 SECONDS (Google/Weather/GPU)
-    # If we refreshed this every 3 seconds, the app would stay laggy
+    # 2. ONLY REFRESH "SLOW" DATA EVERY 300 SECONDS (Google/Weather)
     # PERF-3: guard the slow-data update block with an async lock to prevent race conditions
-    if current_time - _db_cache["last_update"] > 60:
+    if current_time - _db_cache["last_update"] > 300:
         async with _rich_update_lock:
-            if current_time - _db_cache["last_update"] > 60:
+            if current_time - _db_cache["last_update"] > 300:
                 slow_update = {
                     "emails": list(_db_cache["slow_data"].get("emails", [])),
                     "events": list(_db_cache["slow_data"].get("events", [])),
@@ -2781,6 +2776,8 @@ _notifications = []
 async def add_notification(req: Request):
     data = await req.json()
     _notifications.append(data)
+    if _notif_event:
+        _notif_event.set()
     return {"status": "success"}
 
 @app.get("/notifications")
@@ -2791,6 +2788,27 @@ async def get_notifications():
     n = list(_notifications)
     _notifications.clear()
     return {"notifications": n}
+
+@app.get("/notifications/stream")
+async def notifications_stream():
+    async def generate():
+        # Flush any queued notifications immediately on connect
+        if _notifications:
+            n = list(_notifications)
+            _notifications.clear()
+            yield f"data: {json.dumps({'notifications': n})}\n\n".encode("utf-8")
+        while True:
+            if _notif_event:
+                await _notif_event.wait()
+                _notif_event.clear()
+            else:
+                await asyncio.sleep(5)
+            if _notifications:
+                n = list(_notifications)
+                _notifications.clear()
+                yield f"data: {json.dumps({'notifications': n})}\n\n".encode("utf-8")
+
+    return StreamingResponse(generate(), media_type="text/event-stream")
 
 @app.get("/auth/config")
 async def get_oauth_config():

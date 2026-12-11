@@ -164,7 +164,7 @@ async function killPortIfBusy(port) {
 function _checkBackendUp() {
   return new Promise((resolve) => {
     const req = http.get(
-      { host: APP_HOST, port: APP_PORT, path: '/notifications', timeout: 1500 },
+      { host: APP_HOST, port: APP_PORT, path: '/auth/config', timeout: 1500 },
       (res) => { res.resume(); resolve(res.statusCode === 200); }
     );
     req.on('timeout', () => { req.destroy(); resolve(false); });
@@ -181,9 +181,11 @@ function startBackend() {
   let cwd = __dirname;
 
   if (app.isPackaged) {
-    pyExe = path.join(process.resourcesPath, 'winvoice_server.exe');
+    const onedirExe = path.join(process.resourcesPath, 'winvoice_server', 'winvoice_server.exe');
+    const legacyExe = path.join(process.resourcesPath, 'winvoice_server.exe');
+    pyExe = fs.existsSync(onedirExe) ? onedirExe : legacyExe;
     args = [];
-    cwd = process.resourcesPath;
+    cwd = path.dirname(pyExe);
     console.log('[Boot] Using packaged backend:', pyExe);
   } else {
     const venvPy = path.join(__dirname, '.venv', 'Scripts', 'python.exe');
@@ -195,6 +197,7 @@ function startBackend() {
     }
   }
 
+  const startedHidden = process.argv.includes('--hidden');
   backendProcess = spawn(pyExe, args, {
     cwd: cwd,
     windowsHide: true,
@@ -204,6 +207,7 @@ function startBackend() {
       PYTHONIOENCODING: 'utf-8',
       PYTHONUTF8: '1',
       PYTHONUNBUFFERED: '1',
+      WINVOICE_HIDDEN: startedHidden ? '1' : '0',
     },
   });
 
@@ -282,12 +286,22 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation:     true,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
       nodeIntegration:      false,
       // Needed so Chromium doesn't paint a white/black background behind the page
       offscreen: false,
     },
   });
+
+  const _emitVisibility = (visible) => {
+    if (win && winReady && !win.isDestroyed()) {
+      win.webContents.send('window:visibility', visible);
+    }
+  };
+  win.on('show',     () => _emitVisibility(true));
+  win.on('restore',  () => _emitVisibility(true));
+  win.on('hide',     () => _emitVisibility(false));
+  win.on('minimize', () => _emitVisibility(false));
 
   // ── Intercept ALL navigation — send external URLs to system browser ──
   // This is the key fix for Google OAuth: instead of loading inside Electron,
@@ -415,6 +429,7 @@ function setPopupMode() {
   win.focus();
   
   if (winReady) win.webContents.send('mode:change', 'popup');
+  _triggerBackendWarmup();
   updateTrayMenu();
 }
 
@@ -432,6 +447,7 @@ function setFullMode() {
   win.focus();
   
   if (winReady) win.webContents.send('mode:change', 'full');
+  _triggerBackendWarmup();
   updateTrayMenu();
 }
 
@@ -488,57 +504,73 @@ function escapeHtml(str) {
 // BUG-06: track shown notification IDs to prevent re-displaying
 const _shownNotifIds = new Set();
 
+function _triggerBackendWarmup() {
+  try {
+    const req = http.request(
+      { host: APP_HOST, port: APP_PORT, path: '/ai/warmup', method: 'POST', timeout: 1000 },
+      (res) => { res.resume(); }
+    );
+    req.on('error', () => {});
+    req.end();
+  } catch (_) {}
+}
+
+function _showNotificationPopup(n) {
+  if (_shownNotifIds.has(n.id)) return;
+  _shownNotifIds.add(n.id);
+
+  const { screen } = require('electron');
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  const popup = new BrowserWindow({
+    icon: ensureIcon(),
+    width: 380, height: 130,
+    x: width - 380 - 24, y: height - 130 - 24,
+    frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true,
+    webPreferences: { nodeIntegration: false, contextIsolation: true }
+  });
+
+  popup.on('closed', () => { popup.destroy?.(); });
+
+  const safeTitle   = escapeHtml(n.title);
+  const safeMessage = escapeHtml(n.message).replace(/\n/g, '<br>');
+
+  const html = `
+  <html><body style="margin:0; padding:16px; font-family:'Segoe UI',sans-serif; background:rgba(15,18,25,0.7); backdrop-filter:blur(20px); border-radius:16px; border:1px solid rgba(255,255,255,0.1); color:white; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 10px 30px rgba(0,0,0,0.5);">
+    <div style="width:4px; height:100%; background:#eab308; position:absolute; left:0; top:0;"></div>
+    <div style="font-weight:bold; font-size:14px; margin-left:12px; color:#e4e4e7; letter-spacing:1px">⏰ ${safeTitle.toUpperCase()}</div>
+    <div style="margin-top:10px; margin-left:12px; font-size:15px; color:#a1a1aa; line-height:1.4">${safeMessage}</div>
+    <div style="flex:1"></div>
+    <div style="text-align:right;">
+        <button onclick="window.close()" style="background:rgba(255,255,255,0.1); border:none; color:white; padding:6px 16px; border-radius:8px; cursor:pointer; font-weight:bold; font-size:13px; transition:0.2s" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'">Dismiss</button>
+    </div>
+    <script>setTimeout(()=>window.close(), 15000);</script>
+  </body></html>
+  `;
+  popup.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+}
+
 function startNotificationPolling() {
-  setInterval(() => {
-    http.get('http://127.0.0.1:8000/notifications', (res) => {
-      let data = '';
-      res.on('data', chunk => data += chunk);
-      res.on('end', () => {
+  if (isQuitting) return;
+  const req = http.get(`http://${APP_HOST}:${APP_PORT}/notifications/stream`, (res) => {
+    let buf = '';
+    res.on('data', (chunk) => {
+      buf += chunk.toString();
+      const parts = buf.split('\n\n');
+      buf = parts.pop() || '';
+      for (const frame of parts) {
+        const line = frame.split('\n').find(l => l.startsWith('data:'));
+        if (!line) continue;
         try {
-          let json = JSON.parse(data);
-          if(json.notifications && json.notifications.length > 0) {
-            json.notifications.forEach(n => {
-              // BUG-06: skip already-shown notifications
-              if (_shownNotifIds.has(n.id)) return;
-              _shownNotifIds.add(n.id);
-
-              const { screen } = require('electron');
-              const { width, height } = screen.getPrimaryDisplay().workAreaSize;
-              // SEC-1: nodeIntegration false + contextIsolation true
-              const popup = new BrowserWindow({
-                icon: ensureIcon(),
-                width: 380, height: 130,
-                x: width - 380 - 24, y: height - 130 - 24,
-                frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true,
-                webPreferences: { nodeIntegration: false, contextIsolation: true }
-              });
-
-              // BUG-06: clean up window reference on close
-              popup.on('closed', () => { popup.destroy?.(); });
-
-              // SEC-1: escape user-supplied content before injecting into HTML
-              const safeTitle   = escapeHtml(n.title);
-              const safeMessage = escapeHtml(n.message).replace(/\n/g, '<br>');
-
-              const html = `
-              <html><body style="margin:0; padding:16px; font-family:'Segoe UI',sans-serif; background:rgba(15,18,25,0.7); backdrop-filter:blur(20px); border-radius:16px; border:1px solid rgba(255,255,255,0.1); color:white; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 10px 30px rgba(0,0,0,0.5);">
-                <div style="width:4px; height:100%; background:#eab308; position:absolute; left:0; top:0;"></div>
-                <div style="font-weight:bold; font-size:14px; margin-left:12px; color:#e4e4e7; letter-spacing:1px">⏰ ${safeTitle.toUpperCase()}</div>
-                <div style="margin-top:10px; margin-left:12px; font-size:15px; color:#a1a1aa; line-height:1.4">${safeMessage}</div>
-                <div style="flex:1"></div>
-                <div style="text-align:right;">
-                    <button onclick="window.close()" style="background:rgba(255,255,255,0.1); border:none; color:white; padding:6px 16px; border-radius:8px; cursor:pointer; font-weight:bold; font-size:13px; transition:0.2s" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'">Dismiss</button>
-                </div>
-                <script>setTimeout(()=>window.close(), 15000);</script>
-              </body></html>
-              `;
-              popup.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-            });
+          const json = JSON.parse(line.slice(5).trim());
+          if (json.notifications && json.notifications.length > 0) {
+            json.notifications.forEach(_showNotificationPopup);
           }
-        } catch(e){}
-      });
-    }).on('error', ()=>{});
-  }, 1000);
+        } catch (_) {}
+      }
+    });
+    res.on('end', () => setTimeout(startNotificationPolling, 2500));
+  });
+  req.on('error', () => setTimeout(startNotificationPolling, 2500));
 }
 
 function openWhatsAppCalibrationWindow() {

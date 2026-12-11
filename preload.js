@@ -29,4 +29,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.removeAllListeners('mode:change');
     ipcRenderer.on('mode:change', (_e, mode) => cb(mode));
   },
+  onVisibilityChange: (cb) => {
+    ipcRenderer.removeAllListeners('window:visibility');
+    ipcRenderer.on('window:visibility', (_e, visible) => cb(visible));
+  },
 });
