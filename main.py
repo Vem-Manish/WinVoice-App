@@ -670,6 +670,11 @@ async def profile_change_password(
 @app.get("/preferences")
 async def get_preferences():
     prefs = _read_preferences()
+    try:
+        import voice_auth
+        prefs["voice_id_enabled"] = voice_auth.is_voice_id_enabled()
+    except Exception:
+        prefs.setdefault("voice_id_enabled", False)
     resp = {"status": "success", "data": prefs}
     resp.update(prefs)
     return resp
@@ -698,6 +703,13 @@ async def set_preferences(request: Request):
             pass
     if "tts_enabled" in payload:
         prefs["tts_enabled"] = bool(payload["tts_enabled"])
+    if "voice_id_enabled" in payload:
+        import voice_auth
+        want_vid = bool(payload["voice_id_enabled"])
+        if want_vid and not voice_auth.is_enrolled():
+            return {"status": "needs_enrollment", "message": "Enroll your voice first to enable Only My Voice.", "data": prefs}
+        voice_auth.set_voice_id_enabled(want_vid)
+        prefs["voice_id_enabled"] = voice_auth.is_voice_id_enabled()
     # Persist any extra preference keys (theme, voice, rate, etc.)
     for k, v in payload.items():
         if k not in prefs:
@@ -2720,13 +2732,37 @@ async def voice_auth_status():
     return {
         "model_ready": voice_auth.is_model_ready(),
         "enrolled": voice_auth.is_enrolled(),
+        "voice_id_enabled": voice_auth.is_voice_id_enabled(),
+    }
+
+
+@app.post("/voice-auth/toggle")
+async def voice_auth_toggle(request: Request):
+    import voice_auth
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    enabled = bool(body.get("enabled", False))
+    if enabled and not voice_auth.is_enrolled():
+        return {
+            "status": "needs_enrollment",
+            "enrolled": False,
+            "voice_id_enabled": False,
+            "message": "Record 3 samples to enable Only activate to my voice (Beta).",
+        }
+    actual = voice_auth.set_voice_id_enabled(enabled)
+    return {
+        "status": "success",
+        "enrolled": voice_auth.is_enrolled(),
+        "voice_id_enabled": actual,
     }
 
 
 @app.post("/voice/enroll/start")
 async def voice_enroll_start():
     import voice_auth
-    voice_auth.delete_enrollment()
+    voice_auth.clear_pending_enrollment()
     return {"status": "success"}
 
 
@@ -2749,7 +2785,13 @@ async def voice_enroll_commit():
     try:
         success = await asyncio.to_thread(voice_auth.commit_enrollment)
         if success:
-            return {"status": "success", "message": "Voice profile saved!"}
+            voice_auth.set_voice_id_enabled(True)
+            return {
+                "status": "success",
+                "message": "Voice profile saved!",
+                "enrolled": True,
+                "voice_id_enabled": True,
+            }
         return {"status": "error", "message": "Failed to save profile. Did you record samples?"}
     except Exception as e:
         return {"status": "error", "message": str(e)}
@@ -2759,7 +2801,7 @@ async def voice_enroll_commit():
 async def voice_enroll_delete():
     import voice_auth
     voice_auth.delete_enrollment()
-    return {"status": "success", "message": "Voice profile deleted."}
+    return {"status": "success", "message": "Voice profile deleted.", "enrolled": False, "voice_id_enabled": False}
 
 
 @app.post("/voice/enroll/cancel")

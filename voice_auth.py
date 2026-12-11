@@ -48,11 +48,13 @@ _stt_queue: "queue.Queue[bytes]" = queue.Queue(maxsize=400)
 _listener_active: bool = False
 
 # ── Lazy singletons ────────────────────────────────────────────────────
-_oww          = None
-_oww_lock     = threading.Lock()
-_model_key    = None
-_profile_emb  = None
-_mel_fb_cache = None
+_oww              = None
+_oww_lock         = threading.Lock()
+_model_key        = None
+_profile_emb      = None
+_mel_fb_cache     = None
+_voice_id_enabled: "bool | None" = None
+_PREFS_FILE       = BASE_DIR / "preferences.json"
 
 
 def is_listener_active() -> bool:
@@ -200,10 +202,26 @@ def _load_profile():
             _profile_emb = None
 
 
+def _load_voice_id_pref():
+    global _voice_id_enabled
+    import json
+    if _PREFS_FILE.exists():
+        try:
+            with open(_PREFS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and "voice_id_enabled" in data:
+                _voice_id_enabled = bool(data["voice_id_enabled"])
+                return
+        except Exception:
+            pass
+    _voice_id_enabled = PROFILE_FILE.exists()
+
+
 def _load_profile_deferred():
     import time as _t
     _t.sleep(2)
     _load_profile()
+    _load_voice_id_pref()
 
 
 threading.Thread(target=_load_profile_deferred, daemon=True, name="VoiceProfileLoader").start()
@@ -219,6 +237,40 @@ def is_model_ready() -> bool:
 
 def is_enrolled() -> bool:
     return PROFILE_FILE.exists() and _profile_emb is not None
+
+
+def is_voice_id_enabled() -> bool:
+    if _voice_id_enabled is None:
+        _load_voice_id_pref()
+    return bool(_voice_id_enabled) and is_enrolled()
+
+
+def set_voice_id_enabled(enabled: bool) -> bool:
+    global _voice_id_enabled
+    import json
+    _voice_id_enabled = bool(enabled)
+    try:
+        prefs = {}
+        if _PREFS_FILE.exists():
+            with open(_PREFS_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                prefs = raw
+        prefs["voice_id_enabled"] = _voice_id_enabled
+        with open(_PREFS_FILE, "w", encoding="utf-8") as f:
+            json.dump(prefs, f, indent=2)
+    except Exception as e:
+        print(f"[VoiceAuth] Failed saving voice_id_enabled preference: {e}")
+    state_lbl = "ENABLED (Only My Voice)" if _voice_id_enabled else "DISABLED (Anyone: Hey WinVoice)"
+    print(f"[VoiceAuth] Voice ID lock {state_lbl}")
+    return _voice_id_enabled
+
+
+def clear_pending_enrollment() -> None:
+    global is_enrolling
+    is_enrolling = False
+    temp_enroll_wavs.clear()
+    _enroll_buffer.clear()
 
 
 def _record_direct_fallback(duration: float) -> bytes:
@@ -294,6 +346,7 @@ def delete_enrollment() -> bool:
     _profile_emb = None
     if PROFILE_FILE.exists():
         PROFILE_FILE.unlink()
+    set_voice_id_enabled(False)
     return True
 
 
@@ -493,7 +546,7 @@ class WakeWordListener:
                         f"score={score:.3f} sum4={sum(score_window):.3f} rms={recent_peak_rms:.0f}"
                     )
                     try:
-                        if is_enrolled():
+                        if is_voice_id_enabled() and is_enrolled():
                             buffered_raw = b"".join(audio_buffer)
                             print("[WakeWord] Verifying speaker...")
                             if not verify_speaker(buffered_raw):
