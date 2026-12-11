@@ -2659,14 +2659,7 @@ input[type="checkbox"], input[type="radio"] {
   </div>
 </div>
 
-<div class="toast" id="toast">
-  <div class="toast-inner">
-    <div class="toast-icon" id="toastIcon"></div>
-    <div class="toast-text" id="toastText"></div>
-    <button class="toast-close" onclick="hideToast()"><i class="fas fa-xmark"></i></button>
-  </div>
-  <div class="toast-bar" id="toastBar"></div>
-</div>
+<div class="toast" id="toast"></div>
 <script>
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 function playSound(type) {
@@ -2700,7 +2693,7 @@ let commandHistory=[];
 let isProcessing = false;
 let _oauthPoll = null;
 const $=id=>document.getElementById(id);
-const esc=s=>String(s).replace(/&/g,'&').replace(/</g,'>');
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 
 /* ─── TOAST ─── */
 const _TOAST_ICONS={ok:'fa-check',error:'fa-xmark',info:'fa-info'};

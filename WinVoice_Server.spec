@@ -87,6 +87,7 @@ hiddenimports = [
     'win32gui',
     'win32con',
     'win32process',
+    'win32clipboard',
     'pywintypes',
     'scipy.fft',
     'tkinter',

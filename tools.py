@@ -64,6 +64,7 @@ def refresh_token_if_needed(session):
             "refresh_token": tokens["refresh_token"],
             "grant_type":    "refresh_token",
         },
+        timeout=10,
     )
     if resp.status_code != 200:
         raise RuntimeError(f"Token refresh failed: {resp.text}")
@@ -104,7 +105,8 @@ def _find_contacts_sheet(session) -> str | None:
     r = requests.get(
         DRIVE_URL,
         headers=_auth_headers(session),
-        params={"q": query, "fields": "files(id,name)"}
+        params={"q": query, "fields": "files(id,name)"},
+        timeout=15,
     )
     r.raise_for_status()
     files = r.json().get("files", [])
@@ -118,7 +120,7 @@ def _create_contacts_sheet(session) -> str:
         "properties": {"title": CONTACTS_SHEET_NAME},
         "sheets": [{"properties": {"title": CONTACTS_SHEET_NAME, "index": 0}}]
     }
-    r = requests.post(SHEETS_URL, headers=_auth_headers(session), json=body)
+    r = requests.post(SHEETS_URL, headers=_auth_headers(session), json=body, timeout=15)
     r.raise_for_status()
     sheet_id = r.json()["spreadsheetId"]
     # Write headers: Name | Email
@@ -150,7 +152,8 @@ def _sheets_read(session, sheet_id: str, range_: str) -> list:
     refresh_token_if_needed(session)
     r = requests.get(
         f"{SHEETS_URL}/{sheet_id}/values/{range_}",
-        headers=_auth_headers(session)
+        headers=_auth_headers(session),
+        timeout=15,
     )
     r.raise_for_status()
     return r.json().get("values", [])
@@ -162,7 +165,8 @@ def _sheets_write(session, sheet_id: str, range_: str, values: list):
         f"{SHEETS_URL}/{sheet_id}/values/{range_}",
         headers=_auth_headers(session),
         params={"valueInputOption": "RAW"},
-        json={"values": values}
+        json={"values": values},
+        timeout=15,
     )
     r.raise_for_status()
     return r.json()
@@ -174,7 +178,8 @@ def _sheets_append(session, sheet_id: str, range_: str, values: list):
         f"{SHEETS_URL}/{sheet_id}/values/{range_}:append",
         headers=_auth_headers(session),
         params={"valueInputOption": "RAW", "insertDataOption": "INSERT_ROWS"},
-        json={"values": values}
+        json={"values": values},
+        timeout=15,
     )
     r.raise_for_status()
     return r.json()
@@ -188,7 +193,8 @@ def _sheets_update_row(session, sheet_id: str, row_number: int, values: list):
         f"{SHEETS_URL}/{sheet_id}/values/{range_}",
         headers=_auth_headers(session),
         params={"valueInputOption": "RAW"},
-        json={"values": [values]}
+        json={"values": [values]},
+        timeout=15,
     )
     r.raise_for_status()
 
@@ -314,7 +320,8 @@ def sheets_delete_contact(session, name: str) -> str:
                 range_ = f"{CONTACTS_SHEET_NAME}!A{i}:B{i}"
                 requests.post(
                     f"{SHEETS_URL}/{sheet_id}/values/{range_}:clear",
-                    headers=_auth_headers(session)
+                    headers=_auth_headers(session),
+                    timeout=15,
                 )
                 return f"✅ Contact '{row[0]}' deleted."
         return f"❌ No contact found with name '{name}'"
@@ -424,7 +431,7 @@ def _build_email(from_addr, to_addr, subject, html_body, attachments=None):
 def send_email(session, from_addr, to_addr, subject, html_body, attachments=None):
     refresh_token_if_needed(session)
     raw = _build_email(from_addr, to_addr, subject, html_body, attachments=attachments)
-    r = requests.post(GMAIL_SEND_URL, headers=_auth_headers(session), json={"raw": raw})
+    r = requests.post(GMAIL_SEND_URL, headers=_auth_headers(session), json={"raw": raw}, timeout=15)
     r.raise_for_status()
     return r.json()
 
@@ -433,7 +440,7 @@ def create_draft(session, from_addr, to_addr, subject, html_body, attachments=No
     refresh_token_if_needed(session)
     raw = _build_email(from_addr, to_addr, subject, html_body, attachments=attachments)
     r = requests.post(GMAIL_DRAFT_URL, headers=_auth_headers(session),
-                      json={"message": {"raw": raw}})
+                      json={"message": {"raw": raw}}, timeout=15)
     r.raise_for_status()
     return r.json()
 
@@ -443,7 +450,7 @@ def get_emails(session, query=None, max_results=5):
     params = {"maxResults": max_results, "labelIds": ["INBOX"]}
     if query:
         params["q"] = query
-    r = requests.get(GMAIL_MESSAGES_URL, headers=_auth_headers(session), params=params)
+    r = requests.get(GMAIL_MESSAGES_URL, headers=_auth_headers(session), params=params, timeout=15)
     r.raise_for_status()
     messages = r.json().get("messages", [])
     if not messages:
@@ -453,7 +460,8 @@ def get_emails(session, query=None, max_results=5):
         d = requests.get(
             f"{GMAIL_MESSAGES_URL}/{msg['id']}",
             headers=_auth_headers(session),
-            params={"format": "metadata"}
+            params={"format": "metadata"},
+            timeout=15,
         ).json()
         snippet = d.get("snippet", "")
         hdrs    = d.get("payload", {}).get("headers", [])
@@ -470,7 +478,7 @@ def get_emails(session, query=None, max_results=5):
 def get_email_thread_id(session, from_name: str):
     refresh_token_if_needed(session)
     params = {"maxResults": 1, "labelIds": ["INBOX"], "q": f"from:{from_name}"}
-    r = requests.get(GMAIL_MESSAGES_URL, headers=_auth_headers(session), params=params)
+    r = requests.get(GMAIL_MESSAGES_URL, headers=_auth_headers(session), params=params, timeout=15)
     r.raise_for_status()
     messages = r.json().get("messages", [])
     if not messages:
@@ -479,7 +487,8 @@ def get_email_thread_id(session, from_name: str):
     d = requests.get(
         f"{GMAIL_MESSAGES_URL}/{msg_id}",
         headers=_auth_headers(session),
-        params={"format": "metadata"}
+        params={"format": "metadata"},
+        timeout=15,
     ).json()
     thread_id = d.get("threadId")
     headers = d.get("payload", {}).get("headers", [])
@@ -502,7 +511,8 @@ def reply_email(session, from_addr, to_addr, subject, html_body, thread_id, mess
     r = requests.post(
         GMAIL_SEND_URL,
         headers=_auth_headers(session),
-        json={"raw": raw, "threadId": thread_id}
+        json={"raw": raw, "threadId": thread_id},
+        timeout=15,
     )
     r.raise_for_status()
     return r.json()
@@ -510,7 +520,7 @@ def reply_email(session, from_addr, to_addr, subject, html_body, thread_id, mess
 
 def get_labels(session):
     refresh_token_if_needed(session)
-    r = requests.get(GMAIL_LABELS_URL, headers=_auth_headers(session))
+    r = requests.get(GMAIL_LABELS_URL, headers=_auth_headers(session), timeout=15)
     r.raise_for_status()
     return r.json()["labels"]
 
@@ -521,14 +531,14 @@ def modify_labels(session, message_id, add_labels=None, remove_labels=None):
     if add_labels:    body["addLabelIds"]    = add_labels
     if remove_labels: body["removeLabelIds"] = remove_labels
     url = GMAIL_MODIFY_URL.format(id=message_id)
-    r = requests.post(url, headers=_auth_headers(session), json=body)
+    r = requests.post(url, headers=_auth_headers(session), json=body, timeout=15)
     r.raise_for_status()
     return r.json()
 
 def trash_email(session, message_id):
     refresh_token_if_needed(session)
     url = GMAIL_TRASH_URL.format(id=message_id)
-    r = requests.post(url, headers=_auth_headers(session))
+    r = requests.post(url, headers=_auth_headers(session), timeout=15)
     r.raise_for_status()
     return r.json()
 
@@ -555,6 +565,7 @@ def create_event(session, event_body: dict, send_updates: str = "none"):
         headers=_auth_headers(session),
         json=body,
         params=params,
+        timeout=15,
     )
     r.raise_for_status()
     return r.json()
@@ -581,6 +592,7 @@ def get_events(session, max_results=10, time_min=None, time_max=None):
         CALENDAR_EVENTS_URL,
         headers=_auth_headers(session),
         params=params,
+        timeout=15,
     )
     r.raise_for_status()
     items = r.json().get("items", [])
@@ -613,7 +625,7 @@ def get_event_items(session, time_min=None, time_max=None, max_results=50):
     }
     if time_max:
         params["timeMax"] = time_max
-    r = requests.get(CALENDAR_EVENTS_URL, headers=_auth_headers(session), params=params)
+    r = requests.get(CALENDAR_EVENTS_URL, headers=_auth_headers(session), params=params, timeout=15)
     r.raise_for_status()
     return r.json().get("items", [])
 
@@ -623,7 +635,8 @@ def update_event(session, event_id: str, update_body: dict):
     r = requests.patch(
         f"{CALENDAR_EVENTS_URL}/{event_id}",
         headers=_auth_headers(session),
-        json=update_body
+        json=update_body,
+        timeout=15,
     )
     r.raise_for_status()
     return r.json()
@@ -633,12 +646,12 @@ def delete_event(session, event_id: str, delete_all_recurring: bool = True):
     refresh_token_if_needed(session)
     url = f"{CALENDAR_EVENTS_URL}/{event_id}"
     if delete_all_recurring:
-        r = requests.get(url, headers=_auth_headers(session))
+        r = requests.get(url, headers=_auth_headers(session), timeout=15)
         if r.status_code == 200:
             ev = r.json()
             if ev.get("recurringEventId"):
                 url = f"{CALENDAR_EVENTS_URL}/{ev['recurringEventId']}"
-    r = requests.delete(url, headers=_auth_headers(session))
+    r = requests.delete(url, headers=_auth_headers(session), timeout=15)
     if r.status_code not in (200, 204):
         r.raise_for_status()
 
@@ -653,7 +666,7 @@ def find_event_id_by_name(session, name: str, single_instance: bool = False, day
         "singleEvents": "true",
         "orderBy": "startTime"
     }
-    r = requests.get(CALENDAR_EVENTS_URL, headers=_auth_headers(session), params=params)
+    r = requests.get(CALENDAR_EVENTS_URL, headers=_auth_headers(session), params=params, timeout=15)
     r.raise_for_status()
     for ev in r.json().get("items", []):
         if name.lower() in ev.get("summary", "").lower():
@@ -674,7 +687,7 @@ def find_all_event_instances_by_name(session, name: str, days: int = 7):
         "singleEvents": "true",
         "orderBy": "startTime"
     }
-    r = requests.get(CALENDAR_EVENTS_URL, headers=_auth_headers(session), params=params)
+    r = requests.get(CALENDAR_EVENTS_URL, headers=_auth_headers(session), params=params, timeout=15)
     r.raise_for_status()
     return [
         event["id"]
@@ -693,7 +706,7 @@ def create_task(session, title, notes=None, due=None, list_id="@default"):
     if notes: body["notes"] = notes
     if due:   body["due"]   = due
     r = requests.post(f"{TASKS_URL}/lists/{list_id}/tasks",
-                      headers=_auth_headers(session), json=body)
+                      headers=_auth_headers(session), json=body, timeout=15)
     r.raise_for_status()
     return r.json()
 
@@ -703,7 +716,8 @@ def get_tasks(session, list_id="@default", show_completed=False):
     r = requests.get(
         f"{TASKS_URL}/lists/{list_id}/tasks",
         headers=_auth_headers(session),
-        params={"showCompleted": str(show_completed).lower(), "maxResults": 20}
+        params={"showCompleted": str(show_completed).lower(), "maxResults": 20},
+        timeout=15,
     )
     r.raise_for_status()
     return r.json().get("items", [])
@@ -713,7 +727,7 @@ def complete_task(session, task_id, list_id="@default"):
     refresh_token_if_needed(session)
     r = requests.patch(f"{TASKS_URL}/lists/{list_id}/tasks/{task_id}",
                        headers=_auth_headers(session),
-                       json={"status": "completed"})
+                       json={"status": "completed"}, timeout=15)
     r.raise_for_status()
     return r.json()
 
@@ -724,7 +738,7 @@ def complete_task(session, task_id, list_id="@default"):
 
 def create_doc(session, title):
     refresh_token_if_needed(session)
-    r = requests.post(DOCS_URL, headers=_auth_headers(session), json={"title": title})
+    r = requests.post(DOCS_URL, headers=_auth_headers(session), json={"title": title}, timeout=15)
     r.raise_for_status()
     return r.json()
 
@@ -735,14 +749,14 @@ def append_text_to_doc(session, doc_id, text):
         "insertText": {"text": text, "endOfSegmentLocation": {"segmentId": ""}}
     }]}
     r = requests.post(f"{DOCS_URL}/{doc_id}:batchUpdate",
-                      headers=_auth_headers(session), json=body)
+                      headers=_auth_headers(session), json=body, timeout=15)
     r.raise_for_status()
     return r.json()
 
 
 def read_doc(session, doc_id):
     refresh_token_if_needed(session)
-    r = requests.get(f"{DOCS_URL}/{doc_id}", headers=_auth_headers(session))
+    r = requests.get(f"{DOCS_URL}/{doc_id}", headers=_auth_headers(session), timeout=15)
     r.raise_for_status()
     return r.json()
 
@@ -779,7 +793,8 @@ def find_doc_id_by_name(session, name):
         r = requests.get(
             DRIVE_URL,
             headers=_auth_headers(session),
-            params={"q": q, "fields": "files(id,name)", "pageSize": 25}
+            params={"q": q, "fields": "files(id,name)", "pageSize": 25},
+            timeout=15,
         )
         r.raise_for_status()
         return r.json().get("files", [])
@@ -837,7 +852,8 @@ def _find_sheet_by_name(session, name: str):
         r = requests.get(
             DRIVE_URL,
             headers=_auth_headers(session),
-            params={"q": f"{name_q} and {base_filter}", "fields": "files(id,name)", "pageSize": 25}
+            params={"q": f"{name_q} and {base_filter}", "fields": "files(id,name)", "pageSize": 25},
+            timeout=15,
         )
         r.raise_for_status()
         return r.json().get("files", [])
@@ -882,7 +898,7 @@ def sheets_create_spreadsheet(session, title: str) -> str:
         "properties": {"title": title},
         "sheets": [{"properties": {"title": "Sheet1"}}]
     }
-    r = requests.post(SHEETS_URL, headers=_auth_headers(session), json=body)
+    r = requests.post(SHEETS_URL, headers=_auth_headers(session), json=body, timeout=15)
     r.raise_for_status()
     sheet_id = r.json()["spreadsheetId"]
     url = f"https://docs.google.com/spreadsheets/d/{sheet_id}"
@@ -896,7 +912,8 @@ def sheets_read_range(session, sheet_name: str, range_: str = "Sheet1") -> str:
         return f"❌ Sheet '{sheet_name}' not found."
     r = requests.get(
         f"{SHEETS_URL}/{sheet_id}/values/{range_}",
-        headers=_auth_headers(session)
+        headers=_auth_headers(session),
+        timeout=15,
     )
     r.raise_for_status()
     values = r.json().get("values", [])
@@ -915,7 +932,8 @@ def sheets_write_range(session, sheet_name: str, range_: str, values: list) -> s
         f"{SHEETS_URL}/{sheet_id}/values/{range_}",
         headers=_auth_headers(session),
         params={"valueInputOption": "USER_ENTERED"},
-        json={"values": values}
+        json={"values": values},
+        timeout=15,
     )
     r.raise_for_status()
     return f"✅ Written to '{sheet_name}' at {range_}."
@@ -949,7 +967,8 @@ def sheets_append_row(session, sheet_name: str, row_data: list) -> str:
         f"{SHEETS_URL}/{sheet_id}/values/{tab_name}:append",
         headers=_auth_headers(session),
         params={"valueInputOption": "USER_ENTERED", "insertDataOption": "INSERT_ROWS"},
-        json={"values": [row_data]}
+        json={"values": [row_data]},
+        timeout=15,
     )
     r.raise_for_status()
     return f"✅ Row added to '{sheet_name}'."
@@ -962,7 +981,8 @@ def sheets_clear_range(session, sheet_name: str, range_: str) -> str:
         return f"❌ Sheet '{sheet_name}' not found."
     r = requests.post(
         f"{SHEETS_URL}/{sheet_id}/values/{range_}:clear",
-        headers=_auth_headers(session)
+        headers=_auth_headers(session),
+        timeout=15,
     )
     r.raise_for_status()
     return f"✅ Cleared '{range_}' in '{sheet_name}'."
@@ -976,7 +996,8 @@ def sheets_get_sheet_names(session, sheet_name: str) -> str:
     r = requests.get(
         f"{SHEETS_URL}/{sheet_id}",
         headers=_auth_headers(session),
-        params={"fields": "sheets.properties.title"}
+        params={"fields": "sheets.properties.title"},
+        timeout=15,
     )
     r.raise_for_status()
     tabs = [s["properties"]["title"] for s in r.json().get("sheets", [])]

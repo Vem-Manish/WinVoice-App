@@ -551,7 +551,7 @@ class GmailAgent:
             params = {"maxResults": 1}
             if query:
                 params["q"] = query
-            r = requests.get(GMAIL_MESSAGES_URL, headers=_auth_headers(self.session), params=params)
+            r = requests.get(GMAIL_MESSAGES_URL, headers=_auth_headers(self.session), params=params, timeout=15)
             r.raise_for_status()
             res = r.json()
             messages = res.get("messages", [])
@@ -561,7 +561,7 @@ class GmailAgent:
             msg_id = messages[0]["id"]
             
             # Fetch the actual email details to show the user
-            r2 = requests.get(f"{GMAIL_MESSAGES_URL}/{msg_id}", headers=_auth_headers(self.session), params={"format": "metadata", "metadataHeaders": ["From", "Subject"]})
+            r2 = requests.get(f"{GMAIL_MESSAGES_URL}/{msg_id}", headers=_auth_headers(self.session), params={"format": "metadata", "metadataHeaders": ["From", "Subject"]}, timeout=15)
             r2.raise_for_status()
             msg_data = r2.json()
             

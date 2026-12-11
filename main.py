@@ -592,6 +592,10 @@ async def profile_update(
     if not clean_username or not new_email:
         return {"status": "error", "message": "Name and email cannot be empty"}
 
+    clean_email = email.strip().lower()
+    if "@" not in new_email or not clean_username:
+        return {"status": "error", "message": "Valid name and email are required"}
+
     user = session.query(db.User).filter(func.lower(db.User.email) == current_email).first()
     if not user:
         return {"status": "error", "message": "User not found"}
@@ -602,9 +606,22 @@ async def profile_update(
             return {"status": "error", "message": "Email already in use"}
 
     try:
+        saved_shortcuts = []
+        if new_email != user.email.lower():
+            old_sc = session.query(db.Shortcut).filter(func.lower(db.Shortcut.owner_email) == user.email.lower()).all()
+            saved_shortcuts = [(s.trigger, s.action) for s in old_sc]
+            for s in old_sc:
+                session.delete(s)
+            session.flush()
+
         user.username = clean_username
         user.email = new_email
+        session.flush()
+
+        for trig, act in saved_shortcuts:
+            session.add(db.Shortcut(trigger=trig, action=act, owner_email=new_email))
         session.commit()
+        db.sync_local_user_cache(user.username, user.email, user.hashed_password)
     except Exception as e:
         session.rollback()
         return {"status": "error", "message": f"Profile update failed: {e}"}
@@ -625,6 +642,9 @@ async def profile_change_password(
     if not os.path.exists(CURRENT_USER_FILE):
         return {"status": "error", "message": "Not logged in"}
 
+    if len(new_password or "") < 6:
+        return {"status": "error", "message": "New password must be at least 6 characters"}
+
     from sqlalchemy import func
     with open(CURRENT_USER_FILE, "r", encoding="utf-8") as f:
         cur = json.load(f)
@@ -634,12 +654,12 @@ async def profile_change_password(
     if not user:
         return {"status": "error", "message": "User not found"}
 
-    from fastapi import HTTPException
     if not db.verify_password(current_password, user.hashed_password):
-        raise HTTPException(status_code=400, detail="Current password is incorrect")
+        return {"status": "error", "message": "Current password is incorrect"}
 
     user.hashed_password = db.get_password_hash(new_password)
     session.commit()
+    db.sync_local_user_cache(user.username, user.email, user.hashed_password)
     return {"status": "success", "message": "Password updated"}
 
 
@@ -1332,8 +1352,12 @@ async def save_shortcut(
     user = session.query(db.User).filter(func.lower(db.User.email) == clean_email).first()
     if not user:
         return {"status": "error", "message": "User not found"}
+    clean_trigger = trigger.strip()
+    clean_action = action.strip()
+    if not clean_trigger or not clean_action:
+        return {"status": "error", "message": "Trigger and action cannot be empty"}
     try:
-        session.add(db.Shortcut(trigger=trigger.strip(), action=action.strip(), owner_email=user.email))
+        session.add(db.Shortcut(trigger=clean_trigger, action=clean_action, owner_email=user.email))
         session.commit()
         return {"status": "success", "message": "Shortcut saved"}
     except Exception as e:
@@ -1348,6 +1372,7 @@ async def delete_shortcut(
         email: str | None = Form(None),
         session: Session = Depends(get_db),
 ):
+    from sqlalchemy import func
     try:
         query = session.query(db.Shortcut)
         if shortcut_id is not None:
@@ -1355,7 +1380,7 @@ async def delete_shortcut(
         elif trigger:
             query = query.filter(db.Shortcut.trigger == trigger)
             if email:
-                query = query.filter(db.Shortcut.owner_email == email)
+                query = query.filter(func.lower(db.Shortcut.owner_email) == email.strip().lower())
         else:
             return {"status": "error", "message": "shortcut_id or trigger required"}
 
@@ -2206,6 +2231,8 @@ async def macro_start_recording(request: Request):
 
         from macro_recorder import start_recording, register_stop_hotkey_callback
         msg = start_recording()
+        if isinstance(msg, str) and msg.startswith("❌"):
+            return {"status": "error", "message": msg}
         _input_macro_recording_name = name
 
         # Ctrl+Q inside pynput → call stop endpoint (same as clicking Stop)
