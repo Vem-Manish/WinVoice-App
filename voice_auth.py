@@ -398,7 +398,7 @@ def _fire_wake_async(on_wake):
             print(f"[WakeWord] on_wake error: {e}")
         try:
             host = os.getenv("WINVOICE_HOST", "127.0.0.1")
-            port = os.getenv("WINVOICE_PORT", "8000")
+            port = os.getenv("WINVOICE_PORT", "47821")
             requests.post(f"http://{host}:{port}/wake/trigger", timeout=1)
         except Exception:
             pass

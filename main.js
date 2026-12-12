@@ -10,7 +10,7 @@ const fs    = require('fs');
 const os    = require('os');
 const setupManager = require('./setup_manager');
 
-// Prevent duplicate WinVoice instances fighting over port 8000
+// Prevent duplicate WinVoice instances fighting over the local backend port
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -35,7 +35,7 @@ app.commandLine.appendSwitch('enable-accelerated-2d-canvas');
 app.commandLine.appendSwitch('enable-zero-copy');
 
 const APP_HOST = '127.0.0.1';
-let APP_PORT = 8000;
+let APP_PORT = 47821;
 const getAppUrl = () => `http://${APP_HOST}:${APP_PORT}/homepage`;
 
 // Domains that must open in the real system browser (OAuth, external links)
@@ -178,16 +178,16 @@ async function resolveAppPort() {
     } catch (_) {}
   }
 
-  for (let port = 8000; port <= 8030; port++) {
+  for (let port = 47821; port <= 47850; port++) {
     if (await _isPortFree(port)) {
-      if (port !== 8000) {
-        console.warn(`[Boot] Port 8000 is occupied by another app — using port ${port} for WinVoice.`);
+      if (port !== 47821) {
+        console.warn(`[Boot] Port 47821 is occupied by another app — using port ${port} for WinVoice.`);
       }
       APP_PORT = port;
       return port;
     }
   }
-  APP_PORT = 8000;
+  APP_PORT = 47821;
   return APP_PORT;
 }
 
@@ -304,7 +304,7 @@ async function startBackendAndWait(timeoutMs = 45000) {
     }
     await new Promise(r => setTimeout(r, 400));
   }
-  throw new Error('WinVoice backend timed out starting on port 8000.');
+  throw new Error(`WinVoice backend timed out starting on port ${APP_PORT}.`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

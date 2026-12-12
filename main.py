@@ -36,11 +36,11 @@ from app_paths import BUNDLE_DIR, DATA_DIR as BASE_DIR, load_app_env
 load_app_env()
 
 APP_HOST = os.getenv("WINVOICE_HOST", "127.0.0.1")
-APP_PORT = int(os.getenv("WINVOICE_PORT", "8000"))
+APP_PORT = int(os.getenv("WINVOICE_PORT", "47821"))
 
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
-GOOGLE_REDIRECT_URI = f"http://{APP_HOST}:{APP_PORT}/auth/callback"
+GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://127.0.0.1:8000/auth/callback")
 GOOGLE_SCOPES = " ".join([
     "openid", "email", "profile",
     "https://www.googleapis.com/auth/gmail.send",
@@ -54,7 +54,7 @@ GOOGLE_SCOPES = " ".join([
 
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID", "")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET", "")
-SPOTIFY_REDIRECT_URI = os.getenv("SPOTIFY_REDIRECT_URI", f"http://{APP_HOST}:{APP_PORT}/auth/spotify/callback")
+SPOTIFY_REDIRECT_URI = os.getenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8000/auth/spotify/callback")
 SPOTIFY_SCOPES = " ".join([
     "user-modify-playback-state",
     "user-read-playback-state",
@@ -158,6 +158,9 @@ async def lifespan(app_instance):
     threading.Thread(target=_post_boot_gc, daemon=True, name="BootGC").start()
 
     yield
+
+    for _bp in list(_oauth_bridges.keys()):
+        _stop_oauth_bridge(_bp)
 
 
 app = FastAPI(lifespan=lifespan)
@@ -845,6 +848,156 @@ async def agent_confirm_send(payload: ConfirmSendPayload):
 
 
 # ═══════════════════════════════════════════════════════════════════════
+# ON-DEMAND TEMPORARY OAUTH CALLBACK BRIDGE (keeps port 8000 free at rest)
+# ═══════════════════════════════════════════════════════════════════════
+
+_oauth_bridge_lock = threading.Lock()
+_oauth_bridges: dict[int, dict] = {}
+
+
+def _stop_oauth_bridge(port: int) -> None:
+    with _oauth_bridge_lock:
+        entry = _oauth_bridges.pop(port, None)
+    if not entry:
+        return
+    timer = entry.get("timer")
+    if timer:
+        try:
+            timer.cancel()
+        except Exception:
+            pass
+    srv = entry.get("server")
+    if srv:
+        try:
+            srv.shutdown()
+            srv.server_close()
+            print(f"[OAuthBridge] Released temporary callback port {port}")
+        except Exception:
+            pass
+
+
+def _schedule_bridge_stop(port: int, delay: float) -> None:
+    with _oauth_bridge_lock:
+        entry = _oauth_bridges.get(port)
+        if not entry:
+            return
+        old = entry.get("timer")
+        if old:
+            try:
+                old.cancel()
+            except Exception:
+                pass
+        t = threading.Timer(delay, _stop_oauth_bridge, args=(port,))
+        t.daemon = True
+        entry["timer"] = t
+        t.start()
+
+
+def _ensure_oauth_bridge_for(redirect_uri: str) -> tuple[bool, str | None]:
+    """
+    Temporarily bind a loopback OAuth callback bridge (e.g. 127.0.0.1:8000) ONLY while
+    completing Google/Spotify sign-in, forwarding requests to the active WinVoice backend
+    port (e.g. 47821) and releasing the OAuth port automatically right afterward.
+    """
+    import socket
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    parsed = urllib.parse.urlparse(redirect_uri or "")
+    host = (parsed.hostname or "127.0.0.1").lower()
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+    if host not in ("127.0.0.1", "localhost") or port == APP_PORT:
+        return True, None
+
+    with _oauth_bridge_lock:
+        if port in _oauth_bridges:
+            old_t = _oauth_bridges[port].get("timer")
+            if old_t:
+                try:
+                    old_t.cancel()
+                except Exception:
+                    pass
+            t = threading.Timer(180.0, _stop_oauth_bridge, args=(port,))
+            t.daemon = True
+            _oauth_bridges[port]["timer"] = t
+            t.start()
+            return True, None
+
+        class _BridgeServer(ThreadingHTTPServer):
+            allow_reuse_address = False
+            daemon_threads = True
+
+            def server_bind(self):
+                if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                    try:
+                        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                    except Exception:
+                        pass
+                super().server_bind()
+
+        class _BridgeHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+
+            def do_GET(self):
+                if not (
+                    self.path.startswith("/auth/callback")
+                    or self.path.startswith("/auth/spotify/callback")
+                    or self.path.startswith("/assets/")
+                    or self.path.startswith("/static/")
+                ):
+                    self.send_response(404)
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    return
+                try:
+                    r = requests.get(
+                        f"http://{APP_HOST}:{APP_PORT}{self.path}",
+                        timeout=20,
+                        allow_redirects=False,
+                    )
+                    self.send_response(r.status_code)
+                    ct = r.headers.get("Content-Type")
+                    if ct:
+                        self.send_header("Content-Type", ct)
+                    loc = r.headers.get("Location")
+                    if loc:
+                        self.send_header("Location", loc)
+                    self.send_header("Content-Length", str(len(r.content)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(r.content)
+                except Exception as exc:
+                    body = f"WinVoice OAuth bridge error: {exc}".encode("utf-8", errors="replace")
+                    self.send_response(502)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(body)
+                finally:
+                    if self.path.startswith(("/auth/callback", "/auth/spotify/callback")):
+                        _schedule_bridge_stop(port, 4.0)
+
+        try:
+            srv = _BridgeServer(("127.0.0.1", port), _BridgeHandler)
+        except OSError:
+            return (
+                False,
+                f"Port {port} is currently in use by another app. Stop that server briefly to sign in, "
+                f"then restart it — WinVoice stays on port {APP_PORT} and releases port {port} automatically."
+            )
+
+        threading.Thread(target=srv.serve_forever, daemon=True, name=f"OAuthBridge-{port}").start()
+        t = threading.Timer(180.0, _stop_oauth_bridge, args=(port,))
+        t.daemon = True
+        t.start()
+        _oauth_bridges[port] = {"server": srv, "timer": t}
+        print(f"[OAuthBridge] Listening temporarily on 127.0.0.1:{port} -> 127.0.0.1:{APP_PORT}")
+        return True, None
+
+
+# ═══════════════════════════════════════════════════════════════════════
 # OAUTH: GOOGLE
 # ═══════════════════════════════════════════════════════════════════════
 
@@ -852,6 +1005,9 @@ async def agent_confirm_send(payload: ConfirmSendPayload):
 async def auth_google():
     if not GOOGLE_CLIENT_ID:
         return JSONResponse({"status": "error", "message": "GOOGLE_CLIENT_ID missing"})
+    ok, err_msg = await asyncio.to_thread(_ensure_oauth_bridge_for, GOOGLE_REDIRECT_URI)
+    if not ok:
+        return JSONResponse({"status": "error", "message": err_msg})
     params = urllib.parse.urlencode({
         "client_id": GOOGLE_CLIENT_ID,
         "redirect_uri": GOOGLE_REDIRECT_URI,
@@ -872,6 +1028,9 @@ async def auth_google_url():
     """
     if not GOOGLE_CLIENT_ID:
         return JSONResponse({"status": "error", "message": "GOOGLE_CLIENT_ID missing"})
+    ok, err_msg = await asyncio.to_thread(_ensure_oauth_bridge_for, GOOGLE_REDIRECT_URI)
+    if not ok:
+        return JSONResponse({"status": "error", "message": err_msg})
     params = urllib.parse.urlencode({
         "client_id": GOOGLE_CLIENT_ID,
         "redirect_uri": GOOGLE_REDIRECT_URI,
@@ -1127,6 +1286,9 @@ async def auth_disconnect_google():
 async def auth_spotify():
     if not SPOTIFY_CLIENT_ID:
         return JSONResponse({"status": "error", "message": "SPOTIFY_CLIENT_ID missing"})
+    ok, err_msg = await asyncio.to_thread(_ensure_oauth_bridge_for, SPOTIFY_REDIRECT_URI)
+    if not ok:
+        return JSONResponse({"status": "error", "message": err_msg})
     params = urllib.parse.urlencode({
         "client_id": SPOTIFY_CLIENT_ID,
         "response_type": "code",
@@ -1141,6 +1303,9 @@ async def auth_spotify_url():
     """Returns the Spotify OAuth URL as JSON for Electron to open in system browser."""
     if not SPOTIFY_CLIENT_ID:
         return JSONResponse({"status": "error", "message": "SPOTIFY_CLIENT_ID missing"})
+    ok, err_msg = await asyncio.to_thread(_ensure_oauth_bridge_for, SPOTIFY_REDIRECT_URI)
+    if not ok:
+        return JSONResponse({"status": "error", "message": err_msg})
     params = urllib.parse.urlencode({
         "client_id": SPOTIFY_CLIENT_ID,
         "response_type": "code",

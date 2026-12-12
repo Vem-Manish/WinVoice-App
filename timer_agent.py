@@ -149,7 +149,7 @@ def _fire_notification(label: str, message: str):
     import json
     try:
         host = os.getenv("WINVOICE_HOST", "127.0.0.1")
-        port = os.getenv("WINVOICE_PORT", "8000")
+        port = os.getenv("WINVOICE_PORT", "47821")
         data = json.dumps({"title": label, "message": message}).encode('utf-8')
         req = urllib.request.Request(f"http://{host}:{port}/notify", data=data, headers={'Content-Type': 'application/json'})
         urllib.request.urlopen(req, timeout=2)

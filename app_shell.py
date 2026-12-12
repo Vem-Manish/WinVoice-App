@@ -18,8 +18,8 @@ import voice_auth
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 HOTKEY = "ctrl+space"
-APP_HOST = "127.0.0.1"
-APP_PORT = 8000
+APP_HOST = os.getenv("WINVOICE_HOST", "127.0.0.1")
+APP_PORT = int(os.getenv("WINVOICE_PORT", "47821"))
 APP_URL = f"http://{APP_HOST}:{APP_PORT}/homepage"
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 
