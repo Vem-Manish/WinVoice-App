@@ -2748,6 +2748,10 @@ function _setWinVisible(vis){
   } else {
     _stopNeuralCanvas();
     if(_timerPollHandle){ clearTimeout(_timerPollHandle); _timerPollHandle = null; }
+    // If popup closed while listening, release _stt_capturing immediately so Hey WinVoice stays responsive
+    if(typeof curMode !== 'undefined' && curMode === 'popup' && typeof isListening !== 'undefined' && isListening && typeof stopVoice === 'function'){
+      stopVoice();
+    }
   }
 }
 document.addEventListener('visibilitychange', () => _setWinVisible(!document.hidden));
@@ -3398,6 +3402,7 @@ window.addEventListener('DOMContentLoaded',async()=>{
       if (typeof window.toggleVoice === 'function') window.toggleVoice();
     });
     window.electronAPI.onWakeWord(() => {
+      _setWinVisible(true);
       // Ripple the orb then start voice
       ['orbCore','orbCoreP'].forEach(id=>{
         const el=$(id); if(!el) return;
@@ -3406,7 +3411,9 @@ window.addEventListener('DOMContentLoaded',async()=>{
         el.classList.add('wake-pulse');
         setTimeout(()=>el.classList.remove('wake-pulse'),950);
       });
-      setTimeout(()=>{ if(typeof window.startVoice==='function') window.startVoice(); },200);
+      setTimeout(()=>{
+        if(typeof window.startVoice==='function' && !isListening) window.startVoice();
+      }, 120);
     });
   }
 

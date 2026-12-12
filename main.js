@@ -57,6 +57,10 @@ let isQuitting = false;
 let _backendStartedOnce = false;
 let _backendRestartTimes = [];
 let _backendLogStream = null;
+let _popupGraceUntil = 0;
+let _wakeReq = null;
+let _wakeReconnectTimer = null;
+let _pendingWake = false;
 
 function _logBackend(line) {
   try {
@@ -395,13 +399,23 @@ function createWindow() {
     if (!process.argv.includes('--hidden')) {
       win.show();
     }
-    setTimeout(() => { if (win) win.webContents.send('mode:change', 'popup'); }, 200);
+    setTimeout(() => {
+      if (!win) return;
+      win.webContents.send('mode:change', isPopup ? 'popup' : 'full');
+      if (_pendingWake) {
+        _pendingWake = false;
+        setPopupMode();
+        setTimeout(() => { if (win) win.webContents.send('wake:trigger'); }, 180);
+      }
+    }, 200);
   });
 
-  // Auto-hide when popup loses focus (with small grace period)
+  // Auto-hide when popup loses focus (with grace period after wake-word/show)
   win.on('blur', () => {
+    if (Date.now() < _popupGraceUntil) return;
     if (isPopup && win && win.isVisible()) {
       setTimeout(() => {
+        if (Date.now() < _popupGraceUntil) return;
         if (isPopup && win && !win.isFocused()) win.hide();
       }, 180);
     }
@@ -434,53 +448,105 @@ function isExternalUrl(url) {
 // ─────────────────────────────────────────────────────────────────────────────
 // 5. Wake-word SSE listener
 // ─────────────────────────────────────────────────────────────────────────────
+function _scheduleWakeReconnect(delayMs = 1500) {
+  if (isQuitting || _wakeReconnectTimer) return;
+  _wakeReconnectTimer = setTimeout(() => {
+    _wakeReconnectTimer = null;
+    startWakeWordListener();
+  }, delayMs);
+}
+
 function startWakeWordListener() {
-  if (!win) { setTimeout(startWakeWordListener, 1000); return; }
+  if (isQuitting) return;
+  if (!win) { _scheduleWakeReconnect(1000); return; }
+
+  if (_wakeReconnectTimer) {
+    clearTimeout(_wakeReconnectTimer);
+    _wakeReconnectTimer = null;
+  }
+  if (_wakeReq) {
+    try { _wakeReq.destroy(); } catch (_) {}
+    _wakeReq = null;
+  }
+
+  let closed = false;
+  const onDisconnect = (delayMs) => {
+    if (closed) return;
+    closed = true;
+    if (_wakeReq === req) _wakeReq = null;
+    _scheduleWakeReconnect(delayMs);
+  };
 
   const req = http.get(`http://${APP_HOST}:${APP_PORT}/wake/stream`, (res) => {
+    if (res.statusCode && res.statusCode >= 400) {
+      res.resume();
+      onDisconnect(1500);
+      return;
+    }
     let buf = '';
     res.on('data', chunk => {
       buf += chunk.toString();
-      if (buf.includes('wake')) {
-        buf = ''; // Clear buffer so it doesn't trigger again on next chunk
-        console.log('[WakeWord] Triggered!');
-        if (!win) return;
-        if (!win.isVisible() || win.isMinimized()) setPopupMode();
-        else win.focus();
-        setTimeout(() => { if (win) win.webContents.send('wake:trigger'); }, 200);
+      const events = buf.split('\n\n');
+      buf = events.pop() || '';
+      for (const evt of events) {
+        if (evt.includes('data: wake')) {
+          console.log('[WakeWord] Triggered!');
+          if (!win || win.isDestroyed()) return;
+          if (!winReady) {
+            _pendingWake = true;
+            return;
+          }
+          // Raise popup over background apps even if window was open behind Chrome or minimized
+          if (!isPopup && win.isVisible() && win.isFocused()) {
+            win.focus();
+          } else {
+            setPopupMode();
+          }
+          setTimeout(() => { if (win && !win.isDestroyed()) win.webContents.send('wake:trigger'); }, 180);
+        }
       }
-      // BUG-09: keep only the last 200 chars to prevent unbounded buffer growth
-      if (buf.length > 200) buf = buf.slice(-200);
+      if (buf.length > 512) buf = buf.slice(-256);
     });
-    res.on('end', () => setTimeout(startWakeWordListener, 2000));
+    res.on('end', () => onDisconnect(1500));
+    res.on('close', () => onDisconnect(1500));
+    res.on('error', () => onDisconnect(1500));
   });
 
-  req.on('error', () => setTimeout(startWakeWordListener, 1500));
+  _wakeReq = req;
+  req.on('error', () => onDisconnect(1500));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 6. Mode helpers
 // ─────────────────────────────────────────────────────────────────────────────
 function setPopupMode() {
-  if (!win) return;
+  if (!win || win.isDestroyed()) return;
   isPopup = true;
-  win.setAlwaysOnTop(true, 'floating');
+  _popupGraceUntil = Date.now() + 950;
+  win.setAlwaysOnTop(true, 'pop-up-menu');
   win.setSkipTaskbar(true);
-  
+
+  if (win.isMinimized()) {
+    win.restore();
+  }
   if (win.isMaximized()) {
     win.unmaximize();
   }
-  
+
   // Enforce size and center just in case
   win.setSize(POPUP_W, POPUP_H, false);
   win.center();
-  
+
   try { win.setBackgroundColor('#00000000'); } catch (_) {}
   if (!win.isVisible()) {
     win.show();
   }
+  try { win.moveTop(); } catch (_) {}
+  if (process.platform === 'win32') {
+    try { app.focus({ steal: true }); } catch (_) {}
+  }
   win.focus();
-  
+
   if (winReady) win.webContents.send('mode:change', 'popup');
   _triggerBackendWarmup();
   updateTrayMenu();
@@ -770,8 +836,8 @@ app.whenReady().then(async () => {
     console.warn('[Hotkey] All hotkeys taken — use tray to open WinVoice');
   }
 
-  // ── Step 6: Start wake-word SSE listener after backend is up ────────
-  setTimeout(startWakeWordListener, 4000);
+  // ── Step 6: Start wake-word SSE listener right away (auto-retries until backend ready) ──
+  setTimeout(startWakeWordListener, 1000);
 
   // ── Step 7: Auto-start with Windows ────────────────────────────────
   if (app.isPackaged) {

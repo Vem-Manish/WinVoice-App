@@ -124,23 +124,25 @@ async def lifespan(app_instance):
 
     loop.run_in_executor(None, _init_ollama)
 
-    # 2. Microphone calibration (Whisper stays lazy unless explicitly forced)
-    try:
-        import voice
-        loop.run_in_executor(None, voice.calibrate)
-        if os.getenv("VOICE_STT_ENGINE", "google").lower() == "whisper":
-            try:
-                loop.run_in_executor(None, voice.preload_whisper)
-            except Exception:
-                pass
-        print("[Voice] Calibration started (Whisper lazy)")
-    except Exception as e:
-        print(f"[Voice] Calibration skipped: {e}")
+    # 2. Microphone calibration (wait cleanly before opening WakeWordListener so PortAudio streams don't collide)
+    calibrate_done = threading.Event()
+    def _run_calibrate():
+        try:
+            import voice
+            voice.calibrate()
+            print("[Voice] Calibration done (Whisper lazy)")
+        except Exception as e:
+            print(f"[Voice] Calibration skipped: {e}")
+        finally:
+            calibrate_done.set()
+
+    loop.run_in_executor(None, _run_calibrate)
 
     # 3. Start wake-word background listener (mic always-on in background)
     def _start_wake_word():
         try:
-            time.sleep(1.5)
+            calibrate_done.wait(timeout=3.5)
+            time.sleep(0.2)
             import voice_auth
             listener = voice_auth.WakeWordListener(on_wake=lambda: None)
             listener.start()
@@ -419,23 +421,44 @@ async def ai_warmup():
     return {"ok": True}
 
 
+_wake_seq = 0
+
+
 @app.post("/wake/trigger")  # called by voice_auth when wake fires
 async def wake_trigger():
+    global _wake_seq
+    _wake_seq += 1
     if _wake_event:
         _wake_event.set()
     _trigger_ollama_warmup()
-    return {"ok": True}
+    return {"ok": True, "seq": _wake_seq}
 
 
 @app.get("/wake/stream")  # Electron listens on this SSE stream
 async def wake_stream():
     async def generate():
+        last_seen = _wake_seq
+        yield b": connected\n\n"
         while True:
-            await _wake_event.wait()
-            _wake_event.clear()
-            yield b"data: wake\n\n"
+            try:
+                await asyncio.wait_for(_wake_event.wait(), timeout=20.0)
+                if _wake_event:
+                    _wake_event.clear()
+                if _wake_seq != last_seen:
+                    last_seen = _wake_seq
+                    yield b"data: wake\n\n"
+            except asyncio.TimeoutError:
+                if _wake_seq != last_seen:
+                    last_seen = _wake_seq
+                    yield b"data: wake\n\n"
+                else:
+                    yield b": keepalive\n\n"
 
-    return StreamingResponse(generate(), media_type="text/event-stream")
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/", response_class=HTMLResponse)
