@@ -516,256 +516,200 @@ body.popup-mode #app-root {
 
 .orb-outer {
   position: relative;
-  width: 160px; height: 160px;
+  width: 144px; height: 144px;
   border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; user-select: none;
-  background: radial-gradient(circle at 40% 30%, #1e2330 0%, #0e1119 60%, #06080e 100%);
-  border: 1px solid rgba(255,255,255,0.1);
+  background:
+    radial-gradient(circle at 50% 0%, rgba(255,255,255,0.05) 0%, transparent 55%),
+    linear-gradient(180deg, #0d1017 0%, #090b10 100%);
+  border: 1px solid rgba(255,255,255,0.07);
   box-shadow:
-    0 20px 50px rgba(0,0,0,0.75),
-    inset 0 1px 1px rgba(255,255,255,0.15),
-    inset 0 -2px 6px rgba(0,0,0,0.7);
-  transition: transform 0.2s cubic-bezier(0.2,0.8,0.2,1), box-shadow 0.2s ease;
+    0 18px 40px rgba(0,0,0,0.68),
+    0 2px 6px rgba(0,0,0,0.45),
+    inset 0 2px 7px rgba(0,0,0,0.85),
+    inset 0 -1px 1px rgba(255,255,255,0.07);
+  transition: transform 0.25s cubic-bezier(0.22,1,0.36,1), border-color 0.3s ease, box-shadow 0.3s ease;
 }
-.popup-view .orb-outer { width: 128px; height: 128px; }
-.orb-outer:hover { transform: scale(1.02); }
-.orb-outer:active { transform: scale(0.97); }
+.popup-view .orb-outer { width: 112px; height: 112px; }
+.orb-outer:hover {
+  transform: scale(1.015);
+  border-color: rgba(255,255,255,0.12);
+}
+.orb-outer:active { transform: scale(0.98); }
 
-.orb-ring1, .orb-ring2 {
-  position: absolute; border-radius: 50%; pointer-events: none;
-}
-.orb-ring1 { inset: 8px; border: 1px dashed rgba(255,255,255,0.07); }
-.orb-ring2 { inset: 16px; border: 1px solid rgba(255,255,255,0.04); }
-.popup-view .orb-ring1 { inset: 6px; }
-.popup-view .orb-ring2 { inset: 12px; }
+/* Hide retro sci-fi rings cleanly while keeping DOM hooks intact */
+.orb-ring1, .orb-ring2 { display: none; }
 
 .orb-glow {
-  position: absolute; inset: -20px; border-radius: 50%;
-  background: radial-gradient(circle, rgba(245,158,11,0.18) 0%, transparent 70%);
-  opacity: 0.4; pointer-events: none;
-  transition: opacity 0.3s, transform 0.3s;
+  position: absolute; inset: -16px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(245,158,11,0.10) 0%, transparent 68%);
+  opacity: 0.2; pointer-events: none;
+  transition: opacity 0.4s ease, transform 0.2s ease-out;
 }
 
+/* Tactile smoked liquid-glass dome */
 .orb-core {
   position: relative;
-  width: 106px; height: 106px; border-radius: 50%;
-  border: 1px solid rgba(255,255,255,0.14);
+  width: 108px; height: 108px; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.13);
   background:
-    radial-gradient(circle at 38% 30%, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.03) 40%, rgba(0,0,0,0.55) 100%),
-    linear-gradient(180deg, #1e2430 0%, #10131e 100%);
+    radial-gradient(120% 95% at 50% 8%, rgba(255,255,255,0.20) 0%, rgba(255,255,255,0.04) 36%, rgba(255,255,255,0) 60%),
+    radial-gradient(90% 80% at 50% 100%, rgba(255,255,255,0.04) 0%, transparent 60%),
+    linear-gradient(180deg, rgba(32,37,49,0.78) 0%, rgba(15,18,26,0.92) 100%);
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
   box-shadow:
-    0 8px 20px rgba(0,0,0,0.7),
-    inset 0 1.5px 0 rgba(255,255,255,0.3),
-    inset 0 -2px 4px rgba(0,0,0,0.8);
+    0 10px 24px rgba(0,0,0,0.62),
+    0 1px 2px rgba(0,0,0,0.45),
+    inset 0 1px 0 rgba(255,255,255,0.34),
+    inset 0 -3px 6px rgba(0,0,0,0.62);
   display: flex; flex-direction: column;
   align-items: center; justify-content: center;
-  color: var(--t); cursor: pointer;
-  transition: all 0.18s cubic-bezier(0.2,0.8,0.2,1);
+  color: #e5e7eb; cursor: pointer;
+  transition: transform 0.16s cubic-bezier(0.22,1,0.36,1), box-shadow 0.25s ease, border-color 0.25s ease, color 0.25s ease;
   z-index: 2; outline: none;
 }
-.popup-view .orb-core { width: 86px; height: 86px; }
-.orb-core.hero { width: 116px; height: 116px; }
+.popup-view .orb-core { width: 84px; height: 84px; }
+.orb-core.hero { width: 112px; height: 112px; }
 
-.orb-core i { font-size: 2.4rem; color: #f0f4f8; transition: all 0.2s ease; }
-.popup-view .orb-core i { font-size: 1.9rem; }
-.orb-core.hero i { font-size: 2.6rem; }
-
-.orb-core:hover { border-color: rgba(245,158,11,0.35); }
-.orb-core:active {
-  transform: scale(0.93) translateY(2px);
-  box-shadow: inset 0 4px 10px rgba(0,0,0,0.9), 0 1px 2px rgba(0,0,0,0.4);
+.orb-core .wv-mic-svg {
+  width: 30px; height: 30px;
+  transition: transform 0.25s cubic-bezier(0.22,1,0.36,1), opacity 0.2s ease, filter 0.25s ease;
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,0.65));
 }
+.popup-view .orb-core .wv-mic-svg { width: 24px; height: 24px; }
+.orb-core.hero .wv-mic-svg { width: 32px; height: 32px; }
+.orb-core .wv-spin-svg {
+  display: none;
+  width: 26px; height: 26px;
+  animation: spin 1.1s linear infinite;
+}
+.popup-view .orb-core .wv-spin-svg { width: 22px; height: 22px; }
 
-/* Listening state — Subtle yet Noticeable Living Design */
-.orb-outer.listening, .orb-outer.wake-pulse {
-  border-color: rgba(245, 158, 11, 0.35);
+.orb-core:hover {
+  border-color: rgba(255,255,255,0.22);
   box-shadow:
-    0 18px 45px rgba(0, 0, 0, 0.8),
-    0 0 24px rgba(245, 158, 11, 0.14),
-    inset 0 1px 1px rgba(255, 255, 255, 0.2);
-  animation: chassisCalmPulse 2.4s ease-in-out infinite alternate;
+    0 12px 28px rgba(0,0,0,0.66),
+    inset 0 1px 0 rgba(255,255,255,0.42),
+    inset 0 -3px 6px rgba(0,0,0,0.62);
+}
+.orb-core:active {
+  transform: scale(0.955) translateY(1.5px);
+  box-shadow:
+    0 3px 8px rgba(0,0,0,0.55),
+    inset 0 3px 8px rgba(0,0,0,0.8),
+    inset 0 -1px 0 rgba(255,255,255,0.12);
 }
 
-/* Subtle hairline pulse lines emitting at set intervals */
+/* Listening state — subtle liquid-glass amber warmth, zero neon clutter */
+.orb-outer.listening, .orb-outer.wake-pulse {
+  border-color: rgba(245,158,11,0.28);
+  box-shadow:
+    0 18px 42px rgba(0,0,0,0.72),
+    0 0 22px rgba(245,158,11,0.08),
+    inset 0 2px 7px rgba(0,0,0,0.85),
+    inset 0 -1px 1px rgba(245,158,11,0.12);
+}
+
+/* Single delicate glass ripple ring when listening or waking */
 .orb-outer.listening::before,
-.orb-outer.listening::after,
-.orb-outer.wake-pulse::before,
-.orb-outer.wake-pulse::after {
+.orb-outer.wake-pulse::before {
   content: '';
   position: absolute;
   inset: -1px;
   border-radius: 50%;
   pointer-events: none;
-  border: 1px solid rgba(251, 191, 36, 0.65);
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(245,158,11,0.35);
   opacity: 0;
-  z-index: 2;
+  z-index: 1;
   box-sizing: border-box;
+  animation: orbSubtleRingPulse 2.8s cubic-bezier(0.22,0.61,0.36,1) infinite;
 }
-
-.orb-outer.listening::before,
-.orb-outer.wake-pulse::before {
-  animation: orbSubtleRingPulse 3.2s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
-}
-
 .orb-outer.listening::after,
-.orb-outer.wake-pulse::after {
-  animation: orbSubtleRingPulse 3.2s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
-  animation-delay: 1.6s;
-}
+.orb-outer.wake-pulse::after { display: none; }
 
 @keyframes orbSubtleRingPulse {
-  0% {
-    transform: scale(0.98);
-    opacity: 0;
-    border-color: rgba(251, 191, 36, 0.7);
-    box-shadow: 0 0 6px rgba(245, 158, 11, 0.25);
-  }
-  15% {
-    opacity: 0.65;
-    border-color: rgba(251, 191, 36, 0.6);
-    box-shadow: 0 0 8px rgba(245, 158, 11, 0.2);
-  }
-  55% {
-    opacity: 0.35;
-    border-color: rgba(245, 158, 11, 0.35);
-  }
-  100% {
-    transform: scale(1.38);
-    opacity: 0;
-    border-color: rgba(245, 158, 11, 0);
-    box-shadow: none;
-  }
-}
-
-@keyframes chassisCalmPulse {
-  0%   { box-shadow: 0 18px 45px rgba(0,0,0,0.8), 0 0 18px rgba(245, 158, 11, 0.1); }
-  100% { box-shadow: 0 18px 45px rgba(0,0,0,0.8), 0 0 28px rgba(245, 158, 11, 0.2); }
-}
-
-.orb-outer.listening .orb-ring1 {
-  border-color: rgba(245, 158, 11, 0.2);
-  border-style: dashed;
-}
-.orb-outer.listening .orb-ring2 {
-  border-color: rgba(245, 158, 11, 0.12);
+  0%   { transform: scale(1); opacity: 0.45; }
+  100% { transform: scale(1.24); opacity: 0; }
 }
 
 .orb-outer.listening .orb-glow {
-  opacity: 0.45;
-  transform: scale(1.15);
-  background: radial-gradient(circle, rgba(245, 158, 11, 0.2) 0%, transparent 70%);
+  opacity: 0.42;
+  background: radial-gradient(circle, rgba(245,158,11,0.18) 0%, transparent 68%);
 }
 
 .orb-outer.listening .orb-core {
-  border-color: rgba(245, 158, 11, 0.45);
-  box-shadow:
-    0 0 20px rgba(245, 158, 11, 0.2),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.3);
-  animation: coreCalmBreathe 2.4s ease-in-out infinite alternate;
-}
-.orb-outer.listening .orb-core i {
+  border-color: rgba(245,158,11,0.42);
   color: #f59e0b;
-  animation: micCalmBreathe 2.4s ease-in-out infinite alternate;
-  filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.45));
+  background:
+    radial-gradient(120% 95% at 50% 8%, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.04) 36%, rgba(255,255,255,0) 60%),
+    radial-gradient(circle at 50% 62%, rgba(245,158,11,0.14) 0%, transparent 65%),
+    linear-gradient(180deg, rgba(35,39,50,0.82) 0%, rgba(16,18,24,0.94) 100%);
+  box-shadow:
+    0 10px 26px rgba(0,0,0,0.65),
+    0 0 18px rgba(245,158,11,0.14),
+    inset 0 1px 0 rgba(255,236,195,0.42),
+    inset 0 -3px 6px rgba(0,0,0,0.65);
 }
-
-@keyframes coreCalmBreathe {
-  0% {
-    transform: scale(1);
-    box-shadow: 0 0 16px rgba(245, 158, 11, 0.15), inset 0 1.5px 0 rgba(255, 255, 255, 0.25);
-  }
-  100% {
-    transform: scale(1.025);
-    box-shadow: 0 0 26px rgba(245, 158, 11, 0.3), inset 0 1.5px 0 rgba(255, 255, 255, 0.4);
-  }
-}
-
-@keyframes micCalmBreathe {
-  0% {
-    transform: scale(1);
-    filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.35));
-  }
-  100% {
-    transform: scale(1.045);
-    filter: drop-shadow(0 0 11px rgba(245, 158, 11, 0.6));
-  }
+.orb-outer.listening .orb-core .wv-mic-svg {
+  filter: drop-shadow(0 0 6px rgba(245,158,11,0.35));
 }
 
 /* Processing state */
-.orb-core.processing { animation: none; }
-.orb-core.processing i { color: #c4b5fd; animation: spin 1.2s linear infinite; }
+.orb-core.processing { color: #e2e8f0; border-color: rgba(255,255,255,0.18); }
+.orb-core.processing .wv-mic-svg { display: none; }
+.orb-core.processing .wv-spin-svg { display: block; color: #f59e0b; }
 
-/* Keep mic core clean — no cluttered bars inside */
+/* Keep mic core clean */
 .mic-wave { display: none !important; }
 
-/* Refined travelling soundwave dots below orb */
+/* Minimalist liquid-glass acoustic hairlines below orb */
 .waveform {
-  display: flex; align-items: center; justify-content: center; gap: 5px;
-  height: 14px; margin: 8px 0 4px;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  height: 20px; margin: 10px 0 4px;
 }
-.popup-view .waveform { height: 12px; margin: 4px 0 3px; gap: 4px; }
+.popup-view .waveform { height: 16px; margin: 6px 0 2px; gap: 5px; }
 .waveform span {
-  width: 3.5px; height: 3.5px; border-radius: 50%;
-  background: rgba(255, 255, 255, 0.14);
-  transition: all 0.2s ease;
+  width: 2.5px; height: 4px; border-radius: 99px;
+  background: rgba(255,255,255,0.16);
+  transition: height 95ms ease-out, background-color 0.25s ease, opacity 0.25s ease;
 }
+.waveform span:nth-child(n) { height: 4px; }
+#waveform span:nth-child(5), #waveformP span:nth-child(4) { height: 7px; }
+#waveform span:nth-child(4), #waveform span:nth-child(6),
+#waveformP span:nth-child(3), #waveformP span:nth-child(5) { height: 5.5px; }
 .orb-outer.listening ~ .waveform span {
-  animation: dotSoftWave 1.6s ease-in-out infinite;
-}
-.orb-outer.listening ~ .waveform span:nth-child(1)  { animation-delay: 0.0s;  }
-.orb-outer.listening ~ .waveform span:nth-child(2)  { animation-delay: 0.12s; }
-.orb-outer.listening ~ .waveform span:nth-child(3)  { animation-delay: 0.24s; }
-.orb-outer.listening ~ .waveform span:nth-child(4)  { animation-delay: 0.36s; }
-.orb-outer.listening ~ .waveform span:nth-child(5)  { animation-delay: 0.48s; }
-.orb-outer.listening ~ .waveform span:nth-child(6)  { animation-delay: 0.60s; }
-.orb-outer.listening ~ .waveform span:nth-child(7)  { animation-delay: 0.48s; }
-.orb-outer.listening ~ .waveform span:nth-child(8)  { animation-delay: 0.36s; }
-.orb-outer.listening ~ .waveform span:nth-child(9)  { animation-delay: 0.24s; }
-.orb-outer.listening ~ .waveform span:nth-child(10) { animation-delay: 0.12s; }
-.orb-outer.listening ~ .waveform span:nth-child(11) { animation-delay: 0.0s;  }
-@keyframes dotSoftWave {
-  0%, 100% {
-    background: rgba(255, 255, 255, 0.15);
-    transform: scale(1);
-    box-shadow: none;
-  }
-  50% {
-    background: #f59e0b;
-    transform: scale(1.35);
-    box-shadow: 0 0 6px rgba(245, 158, 11, 0.6);
-  }
+  background: rgba(245,158,11,0.72);
 }
 
-/* Subtle status row when listening */
-.orb-outer.listening ~ .orb-status-row {
-  border-color: rgba(245, 158, 11, 0.3);
-  background: rgba(245, 158, 11, 0.06);
-  box-shadow: 0 0 12px rgba(245, 158, 11, 0.1);
-}
-.orb-outer.listening ~ .waveform span { background: var(--ac); }
-
-/* Status row */
+/* Subtle glass pill status */
 .orb-status-row {
   display: inline-flex; align-items: center; gap: 8px;
-  padding: 5px 14px; border-radius: 100px;
-  background: rgba(255,255,255,0.04);
-  border: 1px solid rgba(255,255,255,0.08);
+  padding: 5px 13px; border-radius: 100px;
+  background: rgba(255,255,255,0.03);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255,255,255,0.07);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
   margin-top: 4px;
+  transition: border-color 0.25s ease, background 0.25s ease;
+}
+.orb-outer.listening ~ .orb-status-row {
+  border-color: rgba(245,158,11,0.24);
+  background: rgba(245,158,11,0.055);
 }
 
-.tele-dot { width: 7px; height: 7px; border-radius: 50%; }
-.tele-dot.ready    { background: #10b981; box-shadow: 0 0 8px rgba(16,185,129,0.7); }
-.tele-dot.listening { background: var(--ac); box-shadow: 0 0 10px var(--ac); }
-.tele-dot.processing { background: #8b5cf6; box-shadow: 0 0 10px rgba(139,92,246,0.8); }
+.tele-dot { width: 6px; height: 6px; border-radius: 50%; }
+.tele-dot.ready      { background: #10b981; box-shadow: 0 0 6px rgba(16,185,129,0.55); }
+.tele-dot.listening  { background: #f59e0b; box-shadow: 0 0 7px rgba(245,158,11,0.65); }
+.tele-dot.processing { background: #a78bfa; box-shadow: 0 0 7px rgba(167,139,250,0.6); }
 
 .orb-status {
-  font-size: 11px; font-weight: 800; letter-spacing: 1px;
-  color: var(--t); text-transform: uppercase;
+  font-size: 10px; font-weight: 700; letter-spacing: 1.3px;
+  color: rgba(240,242,246,0.88); text-transform: uppercase;
 }
 
-.orb-hint { font-size: 12px; color: var(--td); margin-top: 6px; font-weight: 400; }
+.orb-hint { font-size: 11.5px; color: var(--td); margin-top: 6px; font-weight: 400; }
 
 .hk {
   display: inline-block; padding: 2px 7px; border-radius: 4px;
@@ -2421,12 +2365,21 @@ input[type="checkbox"], input[type="radio"] {
     <div class="orb-ring2"></div>
     <div class="orb-glow"></div>
     <button class="orb-core" id="orbCoreP" onclick="event.stopPropagation();toggleVoice()" title="Click to Speak / Mute (Ctrl+Space)">
-      <i class="fas fa-microphone" id="orbIconP"></i>
+      <svg class="wv-mic-svg" id="orbIconP" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" fill-opacity="0.14"/>
+        <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/>
+        <line x1="12" y1="18" x2="12" y2="21"/>
+        <line x1="9" y1="21" x2="15" y2="21"/>
+      </svg>
+      <svg class="wv-spin-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="8.5" stroke-opacity="0.18"/>
+        <path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5"/>
+      </svg>
       <div class="mic-wave"><span></span><span></span><span></span><span></span><span></span></div>
     </button>
   </div>
   <div class="waveform" id="waveformP">
-    <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+    <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
   </div>
   <div class="orb-status-row">
     <span class="tele-dot ready" id="teleDotP"></span>
@@ -2480,12 +2433,21 @@ input[type="checkbox"], input[type="radio"] {
     <div class="orb-ring2"></div>
     <div class="orb-glow"></div>
     <button class="orb-core hero" id="orbCore" onclick="event.stopPropagation();toggleVoice()" title="Click to Speak / Mute (Ctrl+Space)">
-      <i class="fas fa-microphone" id="orbIcon"></i>
+      <svg class="wv-mic-svg" id="orbIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" fill-opacity="0.14"/>
+        <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/>
+        <line x1="12" y1="18" x2="12" y2="21"/>
+        <line x1="9" y1="21" x2="15" y2="21"/>
+      </svg>
+      <svg class="wv-spin-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="8.5" stroke-opacity="0.18"/>
+        <path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5"/>
+      </svg>
       <div class="mic-wave"><span></span><span></span><span></span><span></span><span></span></div>
     </button>
   </div>
   <div class="waveform" id="waveform">
-    <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+    <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
   </div>
   <div class="orb-status-row">
     <span class="tele-dot ready" id="teleDot"></span>
@@ -3496,13 +3458,13 @@ async function toggleMode(){ if(curMode==='popup') expandToFull(); else shrinkTo
 /* ─── CENTRAL ORB STATUS ─── */
 function setOrbState(state, customText=null){
   const states={
-    ready:{cls:'',icon:'fa-microphone',status:'READY',dot:'ready'},
-    listening:{cls:'listening',icon:'fa-waveform',status:'LISTENING…',dot:'listening'},
-    processing:{cls:'processing',icon:'fa-spinner',status:customText || 'PROCESSING…',dot:'processing'},
+    ready:{cls:'',status:'READY',dot:'ready'},
+    listening:{cls:'listening',status:'LISTENING…',dot:'listening'},
+    processing:{cls:'processing',status:customText || 'PROCESSING…',dot:'processing'},
   };
   const s=states[state]||states.ready;
-  [['orbOuter','orbCore','orbIcon','orbStatus','teleDot'],['orbOuterP','orbCoreP','orbIconP','orbStatusP','teleDotP']].forEach(([oId,cId,iId,sId,dId])=>{
-    const o=$(oId), c=$(cId), ic=$(iId), st=$(sId), dt=$(dId);
+  [['orbOuter','orbCore','orbStatus','teleDot'],['orbOuterP','orbCoreP','orbStatusP','teleDotP']].forEach(([oId,cId,sId,dId])=>{
+    const o=$(oId), c=$(cId), st=$(sId), dt=$(dId);
     if(o){
       o.classList.remove('listening','processing');
       if(s.cls) o.classList.add(s.cls);
@@ -3510,10 +3472,6 @@ function setOrbState(state, customText=null){
     if(c){
       const isHero = c.classList.contains('hero');
       c.className='orb-core' + (isHero ? ' hero' : '') + (s.cls ? ' ' + s.cls : '');
-    }
-    if(ic){
-      if(state==='processing') ic.className = 'fas fa-spinner';
-      else ic.className = 'fas fa-microphone';
     }
     if(dt) dt.className='tele-dot ' + (s.dot || 'ready');
     if(st) st.textContent=s.status;
@@ -3537,7 +3495,10 @@ async function startVoice(){
       await executeCommand(txt,'Voice');
     }else toast(d.message||'No speech detected','error');
   }catch(err){ if(sid===lsid) toast('Speech error — check mic or server','error'); }
-  finally{ if(sid===lsid){ isListening=false; setOrbState('ready'); } }
+  finally{
+    stopWaveform();
+    if(sid===lsid){ isListening=false; setOrbState('ready'); }
+  }
 }
 async function stopVoice(){ if(!isListening) return; voiceAbort=true; lsid++; isListening=false; setOrbState('ready'); try{await fetch('/speech/stop',{method:'POST'});}catch{} }
 function toggleVoice(){ if(isListening) stopVoice(); else startVoice(); }
@@ -4329,31 +4290,29 @@ function startWaveform(){
   _waveInterval=setInterval(async()=>{
     try{
       const r=await fetch('/audio/level').then(r=>r.json());
-      const level=r.level||0;
+      const level=Math.min(1, r.level||0);
 
-      // Equalizer bars modulation
+      // Smooth symmetric liquid-glass acoustic hairlines driven by real mic RMS
       allBars.forEach(barContainer => {
         const spans = barContainer.querySelectorAll('span');
         const count = spans.length;
         if(count === 0) return;
         spans.forEach((s, i) => {
           const midDist = 1 - Math.abs((i - (count - 1)/2) / ((count - 1)/2));
-          const variance = 0.6 + Math.random()*0.8;
-          const maxH = barContainer.classList.contains('mic-wave') ? 14 : 20;
-          const minH = 3;
-          const h = Math.max(minH, Math.min(maxH, minH + (level * maxH * 1.6 * midDist * variance)));
-          s.style.height = h + 'px';
+          const maxH = 18;
+          const minH = 4;
+          const shaped = Math.pow(midDist, 0.85);
+          const h = Math.max(minH, Math.min(maxH, minH + (level * (maxH - minH) * 1.45 * shaped)));
+          s.style.height = h.toFixed(1) + 'px';
         });
       });
 
-      // Dynamic Voice Pulsing on the Big Mic Orb
+      // Subtle tactile liquid-glass breathing (no jarring green neon)
       const orbs = [$('orbCore'), $('orbCoreP')];
       orbs.forEach(orb => {
         if(!orb || !orb.classList.contains('listening')) return;
-        const scale = 1 + Math.min(0.25, level * 0.45);
-        orb.style.transform = `scale(${scale})`;
-        const glow = 25 + Math.min(65, level * 100);
-        orb.style.boxShadow = `0 0 ${glow}px rgba(16, 185, 129, ${0.6 + level * 0.4}), inset 0 2px 6px rgba(255,255,255,0.65)`;
+        const scale = 1 + Math.min(0.055, level * 0.11);
+        orb.style.transform = `scale(${scale.toFixed(3)})`;
       });
 
       const outers = [$('orbOuter'), $('orbOuterP')];
@@ -4361,12 +4320,12 @@ function startWaveform(){
         if(!ou) return;
         const glow = ou.querySelector('.orb-glow');
         if(glow) {
-          glow.style.transform = `scale(${1 + Math.min(0.28, level * 0.5)})`;
-          glow.style.opacity = Math.min(1.0, 0.6 + level * 0.8);
+          glow.style.transform = `scale(${(1 + Math.min(0.14, level * 0.25)).toFixed(3)})`;
+          glow.style.opacity = Math.min(0.65, 0.35 + level * 0.45).toFixed(2);
         }
       });
     }catch{}
-  }, 65);
+  }, 85);
 }
 
 function stopWaveform(){
