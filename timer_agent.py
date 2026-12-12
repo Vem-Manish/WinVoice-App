@@ -144,11 +144,14 @@ def _fix_wrapper(plan: dict) -> dict:
 
 def _fire_notification(label: str, message: str):
     """Send a notification to the Electron frontend via FastAPI."""
+    import os
     import urllib.request
     import json
     try:
+        host = os.getenv("WINVOICE_HOST", "127.0.0.1")
+        port = os.getenv("WINVOICE_PORT", "8000")
         data = json.dumps({"title": label, "message": message}).encode('utf-8')
-        req = urllib.request.Request("http://127.0.0.1:8000/notify", data=data, headers={'Content-Type': 'application/json'})
+        req = urllib.request.Request(f"http://{host}:{port}/notify", data=data, headers={'Content-Type': 'application/json'})
         urllib.request.urlopen(req, timeout=2)
     except Exception as e:
         print(f"⏰ {label}: {message} (notification failed: {e})")

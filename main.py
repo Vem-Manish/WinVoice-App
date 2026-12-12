@@ -35,9 +35,12 @@ import traceback
 from app_paths import BUNDLE_DIR, DATA_DIR as BASE_DIR, load_app_env
 load_app_env()
 
+APP_HOST = os.getenv("WINVOICE_HOST", "127.0.0.1")
+APP_PORT = int(os.getenv("WINVOICE_PORT", "8000"))
+
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
-GOOGLE_REDIRECT_URI = "http://127.0.0.1:8000/auth/callback"
+GOOGLE_REDIRECT_URI = f"http://{APP_HOST}:{APP_PORT}/auth/callback"
 GOOGLE_SCOPES = " ".join([
     "openid", "email", "profile",
     "https://www.googleapis.com/auth/gmail.send",
@@ -51,7 +54,7 @@ GOOGLE_SCOPES = " ".join([
 
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID", "")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET", "")
-SPOTIFY_REDIRECT_URI = os.getenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8000/auth/spotify/callback")
+SPOTIFY_REDIRECT_URI = os.getenv("SPOTIFY_REDIRECT_URI", f"http://{APP_HOST}:{APP_PORT}/auth/spotify/callback")
 SPOTIFY_SCOPES = " ".join([
     "user-modify-playback-state",
     "user-read-playback-state",
@@ -60,10 +63,6 @@ SPOTIFY_SCOPES = " ".join([
     "user-library-read",
     "streaming",
 ])
-
-# ── Server Configuration ──────────────────────────────────────────────
-APP_HOST = "127.0.0.1"
-APP_PORT = 8000
 
 # ── Files ──────────────────────────────────────────────────────────────
 SESSION_FILE = os.path.join(BASE_DIR, "session.json")
@@ -350,7 +349,7 @@ def _sanitize(steps: list) -> list:
 
 @app.get("/healthz")
 async def healthz():
-    return {"status": "ok", "ok": True}
+    return {"status": "ok", "ok": True, "app": "WinVoice"}
 
 
 @app.get("/startup/summary")

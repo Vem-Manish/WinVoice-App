@@ -5,6 +5,7 @@ const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, sh
 const { spawn, exec, execSync, execFile } = require('child_process');
 const path  = require('path');
 const http  = require('http');
+const net   = require('net');
 const fs    = require('fs');
 const os    = require('os');
 const setupManager = require('./setup_manager');
@@ -34,8 +35,8 @@ app.commandLine.appendSwitch('enable-accelerated-2d-canvas');
 app.commandLine.appendSwitch('enable-zero-copy');
 
 const APP_HOST = '127.0.0.1';
-const APP_PORT = 8000;
-const APP_URL  = `http://${APP_HOST}:${APP_PORT}/homepage`;
+let APP_PORT = 8000;
+const getAppUrl = () => `http://${APP_HOST}:${APP_PORT}/homepage`;
 
 // Domains that must open in the real system browser (OAuth, external links)
 const EXTERNAL_DOMAINS = [
@@ -132,30 +133,62 @@ make(sys.argv[1])
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 1. Kill any old process that's using port 8000
+// 1. Clean stale WinVoice backend processes & choose a conflict-free port
 // ─────────────────────────────────────────────────────────────────────────────
-async function killPortIfBusy(port) {
-  if (process.platform !== 'win32') return;
-  try {
-    // netstat -ano gives us PID of whatever is using the port
-    const out = execSync(
-      `netstat -ano | findstr ":${port} " | findstr "LISTENING"`,
-      { timeout: 4000, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }
-    ).toString().trim();
-
-    const lines = out.split('\n').filter(Boolean);
-    for (const line of lines) {
-      const parts = line.trim().split(/\s+/);
-      const pid = parts[parts.length - 1];
-      if (pid && /^\d+$/.test(pid) && parseInt(pid) > 4) {
-        console.log(`[Boot] Killing stale process on port ${port} (PID ${pid})`);
-        try { execSync(`taskkill /PID ${pid} /F`, { stdio: 'ignore', windowsHide: true }); } catch (_) {}
-      }
+function _canListen(port, host) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once('error', () => resolve(false));
+    srv.once('listening', () => {
+      srv.close(() => resolve(true));
+    });
+    try {
+      srv.listen({ port, host, exclusive: true });
+    } catch (_) {
+      resolve(false);
     }
-    await new Promise(resolve => setTimeout(resolve, 600));
-  } catch (_) {
-    // Port was free — nothing to do
+  });
+}
+
+async function _isPortFree(port) {
+  if (process.platform === 'win32') {
+    try {
+      const out = execSync(
+        `netstat -ano | findstr ":${port} " | findstr "LISTENING"`,
+        { timeout: 3000, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }
+      ).toString().trim();
+      if (out) return false;
+    } catch (_) {
+      // findstr exits 1 when no matching line -> port not in netstat LISTENING
+    }
   }
+  const [freeAny, freeLoop] = await Promise.all([
+    _canListen(port, '0.0.0.0'),
+    _canListen(port, APP_HOST),
+  ]);
+  return freeAny && freeLoop;
+}
+
+async function resolveAppPort() {
+  if (process.platform === 'win32') {
+    // Only stop orphaned winvoice_server.exe processes; never kill unrelated user servers
+    try {
+      execSync('taskkill /IM winvoice_server.exe /F', { timeout: 3000, stdio: 'ignore', windowsHide: true });
+      await new Promise((r) => setTimeout(r, 400));
+    } catch (_) {}
+  }
+
+  for (let port = 8000; port <= 8030; port++) {
+    if (await _isPortFree(port)) {
+      if (port !== 8000) {
+        console.warn(`[Boot] Port 8000 is occupied by another app — using port ${port} for WinVoice.`);
+      }
+      APP_PORT = port;
+      return port;
+    }
+  }
+  APP_PORT = 8000;
+  return APP_PORT;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -164,8 +197,20 @@ async function killPortIfBusy(port) {
 function _checkBackendUp() {
   return new Promise((resolve) => {
     const req = http.get(
-      { host: APP_HOST, port: APP_PORT, path: '/auth/config', timeout: 1500 },
-      (res) => { res.resume(); resolve(res.statusCode === 200); }
+      { host: APP_HOST, port: APP_PORT, path: '/healthz', timeout: 1500 },
+      (res) => {
+        let body = '';
+        res.on('data', (c) => { body += c; });
+        res.on('end', () => {
+          if (res.statusCode !== 200) return resolve(false);
+          try {
+            const parsed = JSON.parse(body);
+            resolve(parsed && parsed.app === 'WinVoice');
+          } catch (_) {
+            resolve(false);
+          }
+        });
+      }
     );
     req.on('timeout', () => { req.destroy(); resolve(false); });
     req.on('error', () => resolve(false));
@@ -208,6 +253,8 @@ function startBackend() {
       PYTHONUTF8: '1',
       PYTHONUNBUFFERED: '1',
       WINVOICE_HIDDEN: startedHidden ? '1' : '0',
+      WINVOICE_HOST: APP_HOST,
+      WINVOICE_PORT: String(APP_PORT),
     },
   });
 
@@ -323,15 +370,21 @@ function createWindow() {
     return { action: 'allow' };
   });
 
-  // Retry loading until backend is up — capped at 75 attempts (~45s)
-  function loadWithRetry(attempts = 0) {
-    win.loadURL(APP_URL).catch(() => {
-      if (attempts >= 75) {
-        win.loadURL(`data:text/html,<body style="background:#0d0d12;color:#f4f4f6;font-family:Segoe UI,sans-serif;padding:24px;"><h2>WinVoice could not connect to the backend.</h2><p>Please restart the app or check port 8000.</p></body>`);
-        return;
-      }
-      setTimeout(() => loadWithRetry(attempts + 1), 600);
-    });
+  // Wait for verified WinVoice /healthz before loading UI (never connect to a foreign app on :8000)
+  async function loadWithRetry(attempts = 0) {
+    const ok = await _checkBackendUp();
+    if (!win || win.isDestroyed()) return;
+    if (ok) {
+      win.loadURL(getAppUrl()).catch(() => {
+        if (attempts < 75) setTimeout(() => loadWithRetry(attempts + 1), 600);
+      });
+      return;
+    }
+    if (attempts >= 75) {
+      win.loadURL(`data:text/html,<body style="background:#0d0d12;color:#f4f4f6;font-family:Segoe UI,sans-serif;padding:24px;"><h2>WinVoice could not connect to the backend.</h2><p>Please restart the app or check port ${APP_PORT}.</p></body>`);
+      return;
+    }
+    setTimeout(() => loadWithRetry(attempts + 1), 600);
   }
   loadWithRetry();
 
@@ -659,9 +712,10 @@ function quitAll() {
 // ─────────────────────────────────────────────────────────────────────────────
 // STARTUP-1: boot sequence is now async so ensureOllama can be awaited
 app.whenReady().then(async () => {
-  // ── Step 1: Kill any process already on port 8000 ───────────────────
-  console.log('[Boot] Checking port 8000…');
-  await killPortIfBusy(APP_PORT);
+  // ── Step 1: Clean stale winvoice_server & choose conflict-free port ─
+  console.log('[Boot] Resolving WinVoice backend port…');
+  await resolveAppPort();
+  console.log(`[Boot] Assigned backend port ${APP_PORT}`);
 
   // ── Step 2: Ensure Ollama & qwen2.5:7b + backend (show Setup UI if first run) ──
   console.log('[Boot] Running startup readiness check…');
