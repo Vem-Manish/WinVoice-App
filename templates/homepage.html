@@ -521,20 +521,20 @@ body.popup-mode #app-root {
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; user-select: none;
   background:
-    radial-gradient(circle at 50% 0%, rgba(255,255,255,0.05) 0%, transparent 55%),
-    linear-gradient(180deg, #0d1017 0%, #090b10 100%);
-  border: 1px solid rgba(255,255,255,0.07);
+    radial-gradient(circle at 50% 0%, rgba(245,158,11,0.06) 0%, transparent 55%),
+    linear-gradient(180deg, #0b0a09 0%, #050506 100%);
+  border: 1px solid rgba(245,158,11,0.14);
   box-shadow:
-    0 18px 40px rgba(0,0,0,0.68),
-    0 2px 6px rgba(0,0,0,0.45),
-    inset 0 2px 7px rgba(0,0,0,0.85),
-    inset 0 -1px 1px rgba(255,255,255,0.07);
+    0 18px 40px rgba(0,0,0,0.8),
+    0 2px 6px rgba(0,0,0,0.6),
+    inset 0 2px 8px rgba(0,0,0,0.92),
+    inset 0 -1px 1px rgba(245,158,11,0.10);
   transition: transform 0.25s cubic-bezier(0.22,1,0.36,1), border-color 0.3s ease, box-shadow 0.3s ease;
 }
 .popup-view .orb-outer { width: 112px; height: 112px; }
 .orb-outer:hover {
   transform: scale(1.015);
-  border-color: rgba(255,255,255,0.12);
+  border-color: rgba(245,158,11,0.26);
 }
 .orb-outer:active { transform: scale(0.98); }
 
@@ -543,30 +543,30 @@ body.popup-mode #app-root {
 
 .orb-glow {
   position: absolute; inset: -16px; border-radius: 50%;
-  background: radial-gradient(circle, rgba(245,158,11,0.10) 0%, transparent 68%);
-  opacity: 0.2; pointer-events: none;
+  background: radial-gradient(circle, rgba(245,158,11,0.14) 0%, transparent 68%);
+  opacity: 0.28; pointer-events: none;
   transition: opacity 0.4s ease, transform 0.2s ease-out;
 }
 
-/* Tactile smoked liquid-glass dome */
+/* Tactile smoked onyx liquid-glass dome with warm orange specular edge */
 .orb-core {
   position: relative;
   width: 108px; height: 108px; border-radius: 50%;
-  border: 1px solid rgba(255,255,255,0.13);
+  border: 1px solid rgba(245,158,11,0.22);
   background:
-    radial-gradient(120% 95% at 50% 8%, rgba(255,255,255,0.20) 0%, rgba(255,255,255,0.04) 36%, rgba(255,255,255,0) 60%),
-    radial-gradient(90% 80% at 50% 100%, rgba(255,255,255,0.04) 0%, transparent 60%),
-    linear-gradient(180deg, rgba(32,37,49,0.78) 0%, rgba(15,18,26,0.92) 100%);
+    radial-gradient(120% 95% at 50% 8%, rgba(255,215,165,0.16) 0%, rgba(245,158,11,0.04) 36%, rgba(0,0,0,0) 62%),
+    radial-gradient(90% 80% at 50% 100%, rgba(245,158,11,0.05) 0%, transparent 60%),
+    linear-gradient(180deg, rgba(24,20,16,0.90) 0%, rgba(8,8,10,0.97) 100%);
   backdrop-filter: blur(18px) saturate(135%);
   -webkit-backdrop-filter: blur(18px) saturate(135%);
   box-shadow:
-    0 10px 24px rgba(0,0,0,0.62),
-    0 1px 2px rgba(0,0,0,0.45),
-    inset 0 1px 0 rgba(255,255,255,0.34),
-    inset 0 -3px 6px rgba(0,0,0,0.62);
+    0 10px 26px rgba(0,0,0,0.78),
+    0 1px 3px rgba(0,0,0,0.6),
+    inset 0 1px 0 rgba(255,214,158,0.26),
+    inset 0 -3px 7px rgba(0,0,0,0.85);
   display: flex; flex-direction: column;
   align-items: center; justify-content: center;
-  color: #e5e7eb; cursor: pointer;
+  color: #f59e0b; cursor: pointer;
   transition: transform 0.16s cubic-bezier(0.22,1,0.36,1), box-shadow 0.25s ease, border-color 0.25s ease, color 0.25s ease;
   z-index: 2; outline: none;
 }
@@ -576,7 +576,7 @@ body.popup-mode #app-root {
 .orb-core .wv-mic-svg {
   width: 30px; height: 30px;
   transition: transform 0.25s cubic-bezier(0.22,1,0.36,1), opacity 0.2s ease, filter 0.25s ease;
-  filter: drop-shadow(0 1px 2px rgba(0,0,0,0.65));
+  filter: drop-shadow(0 1px 3px rgba(0,0,0,0.85)) drop-shadow(0 0 6px rgba(245,158,11,0.18));
 }
 .popup-view .orb-core .wv-mic-svg { width: 24px; height: 24px; }
 .orb-core.hero .wv-mic-svg { width: 32px; height: 32px; }
@@ -588,31 +588,33 @@ body.popup-mode #app-root {
 .popup-view .orb-core .wv-spin-svg { width: 22px; height: 22px; }
 
 .orb-core:hover {
-  border-color: rgba(255,255,255,0.22);
+  border-color: rgba(245,158,11,0.38);
+  color: #fbbf24;
   box-shadow:
-    0 12px 28px rgba(0,0,0,0.66),
-    inset 0 1px 0 rgba(255,255,255,0.42),
-    inset 0 -3px 6px rgba(0,0,0,0.62);
+    0 12px 28px rgba(0,0,0,0.82),
+    0 0 14px rgba(245,158,11,0.12),
+    inset 0 1px 0 rgba(255,220,170,0.36),
+    inset 0 -3px 7px rgba(0,0,0,0.85);
 }
 .orb-core:active {
   transform: scale(0.955) translateY(1.5px);
   box-shadow:
-    0 3px 8px rgba(0,0,0,0.55),
-    inset 0 3px 8px rgba(0,0,0,0.8),
-    inset 0 -1px 0 rgba(255,255,255,0.12);
+    0 3px 8px rgba(0,0,0,0.65),
+    inset 0 3px 8px rgba(0,0,0,0.9),
+    inset 0 -1px 0 rgba(245,158,11,0.15);
 }
 
-/* Listening state — subtle liquid-glass amber warmth, zero neon clutter */
+/* Listening state — deeper orange liquid-glass warmth on black */
 .orb-outer.listening, .orb-outer.wake-pulse {
-  border-color: rgba(245,158,11,0.28);
+  border-color: rgba(245,158,11,0.42);
   box-shadow:
-    0 18px 42px rgba(0,0,0,0.72),
-    0 0 22px rgba(245,158,11,0.08),
-    inset 0 2px 7px rgba(0,0,0,0.85),
-    inset 0 -1px 1px rgba(245,158,11,0.12);
+    0 18px 42px rgba(0,0,0,0.82),
+    0 0 24px rgba(245,158,11,0.14),
+    inset 0 2px 8px rgba(0,0,0,0.92),
+    inset 0 -1px 1px rgba(245,158,11,0.18);
 }
 
-/* Single delicate glass ripple ring when listening or waking */
+/* Single delicate orange glass ripple ring when listening or waking */
 .orb-outer.listening::before,
 .orb-outer.wake-pulse::before {
   content: '';
@@ -620,7 +622,7 @@ body.popup-mode #app-root {
   inset: -1px;
   border-radius: 50%;
   pointer-events: none;
-  border: 1px solid rgba(245,158,11,0.35);
+  border: 1px solid rgba(245,158,11,0.45);
   opacity: 0;
   z-index: 1;
   box-sizing: border-box;
@@ -635,36 +637,36 @@ body.popup-mode #app-root {
 }
 
 .orb-outer.listening .orb-glow {
-  opacity: 0.42;
-  background: radial-gradient(circle, rgba(245,158,11,0.18) 0%, transparent 68%);
+  opacity: 0.52;
+  background: radial-gradient(circle, rgba(245,158,11,0.22) 0%, transparent 68%);
 }
 
 .orb-outer.listening .orb-core {
-  border-color: rgba(245,158,11,0.42);
-  color: #f59e0b;
+  border-color: rgba(245,158,11,0.58);
+  color: #fbbf24;
   background:
-    radial-gradient(120% 95% at 50% 8%, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.04) 36%, rgba(255,255,255,0) 60%),
-    radial-gradient(circle at 50% 62%, rgba(245,158,11,0.14) 0%, transparent 65%),
-    linear-gradient(180deg, rgba(35,39,50,0.82) 0%, rgba(16,18,24,0.94) 100%);
+    radial-gradient(120% 95% at 50% 8%, rgba(255,218,168,0.22) 0%, rgba(245,158,11,0.08) 38%, rgba(0,0,0,0) 64%),
+    radial-gradient(circle at 50% 65%, rgba(245,158,11,0.18) 0%, transparent 66%),
+    linear-gradient(180deg, rgba(28,22,16,0.92) 0%, rgba(9,8,8,0.98) 100%);
   box-shadow:
-    0 10px 26px rgba(0,0,0,0.65),
-    0 0 18px rgba(245,158,11,0.14),
-    inset 0 1px 0 rgba(255,236,195,0.42),
-    inset 0 -3px 6px rgba(0,0,0,0.65);
+    0 10px 26px rgba(0,0,0,0.82),
+    0 0 20px rgba(245,158,11,0.20),
+    inset 0 1px 0 rgba(255,228,185,0.42),
+    inset 0 -3px 7px rgba(0,0,0,0.85);
 }
 .orb-outer.listening .orb-core .wv-mic-svg {
-  filter: drop-shadow(0 0 6px rgba(245,158,11,0.35));
+  filter: drop-shadow(0 0 8px rgba(245,158,11,0.48));
 }
 
 /* Processing state */
-.orb-core.processing { color: #e2e8f0; border-color: rgba(255,255,255,0.18); }
+.orb-core.processing { color: #fbbf24; border-color: rgba(245,158,11,0.38); }
 .orb-core.processing .wv-mic-svg { display: none; }
 .orb-core.processing .wv-spin-svg { display: block; color: #f59e0b; }
 
 /* Keep mic core clean */
 .mic-wave { display: none !important; }
 
-/* Minimalist liquid-glass acoustic hairlines below orb */
+/* Minimalist liquid-glass acoustic hairlines in orange & black */
 .waveform {
   display: flex; align-items: center; justify-content: center; gap: 6px;
   height: 20px; margin: 10px 0 4px;
@@ -672,7 +674,7 @@ body.popup-mode #app-root {
 .popup-view .waveform { height: 16px; margin: 6px 0 2px; gap: 5px; }
 .waveform span {
   width: 2.5px; height: 4px; border-radius: 99px;
-  background: rgba(255,255,255,0.16);
+  background: rgba(245,158,11,0.25);
   transition: height 95ms ease-out, background-color 0.25s ease, opacity 0.25s ease;
 }
 .waveform span:nth-child(n) { height: 4px; }
@@ -680,41 +682,41 @@ body.popup-mode #app-root {
 #waveform span:nth-child(4), #waveform span:nth-child(6),
 #waveformP span:nth-child(3), #waveformP span:nth-child(5) { height: 5.5px; }
 .orb-outer.listening ~ .waveform span {
-  background: rgba(245,158,11,0.72);
+  background: #f59e0b;
 }
 
-/* Subtle glass pill status */
+/* Subtle obsidian glass pill status with orange accent */
 .orb-status-row {
   display: inline-flex; align-items: center; gap: 8px;
   padding: 5px 13px; border-radius: 100px;
-  background: rgba(255,255,255,0.03);
+  background: rgba(12,11,10,0.78);
   backdrop-filter: blur(12px);
-  border: 1px solid rgba(255,255,255,0.07);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
+  border: 1px solid rgba(245,158,11,0.20);
+  box-shadow: inset 0 1px 0 rgba(255,214,158,0.08);
   margin-top: 4px;
   transition: border-color 0.25s ease, background 0.25s ease;
 }
 .orb-outer.listening ~ .orb-status-row {
-  border-color: rgba(245,158,11,0.24);
-  background: rgba(245,158,11,0.055);
+  border-color: rgba(245,158,11,0.42);
+  background: rgba(245,158,11,0.09);
 }
 
 .tele-dot { width: 6px; height: 6px; border-radius: 50%; }
-.tele-dot.ready      { background: #10b981; box-shadow: 0 0 6px rgba(16,185,129,0.55); }
-.tele-dot.listening  { background: #f59e0b; box-shadow: 0 0 7px rgba(245,158,11,0.65); }
-.tele-dot.processing { background: #a78bfa; box-shadow: 0 0 7px rgba(167,139,250,0.6); }
+.tele-dot.ready      { background: #f59e0b; box-shadow: 0 0 6px rgba(245,158,11,0.45); }
+.tele-dot.listening  { background: #fbbf24; box-shadow: 0 0 8px rgba(251,191,36,0.8); }
+.tele-dot.processing { background: #ea580c; box-shadow: 0 0 7px rgba(234,88,12,0.65); }
 
 .orb-status {
   font-size: 10px; font-weight: 700; letter-spacing: 1.3px;
-  color: rgba(240,242,246,0.88); text-transform: uppercase;
+  color: rgba(245,243,240,0.92); text-transform: uppercase;
 }
 
 .orb-hint { font-size: 11.5px; color: var(--td); margin-top: 6px; font-weight: 400; }
 
 .hk {
   display: inline-block; padding: 2px 7px; border-radius: 4px;
-  background: rgba(255,255,255,0.06);
-  border: 1px solid rgba(255,255,255,0.1);
+  background: rgba(12,11,10,0.88);
+  border: 1px solid rgba(245,158,11,0.18);
   color: var(--tm); font-family: var(--font-mono);
   font-size: 11px; font-weight: 600;
 }
