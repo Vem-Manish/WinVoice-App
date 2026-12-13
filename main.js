@@ -58,6 +58,7 @@ let _backendStartedOnce = false;
 let _backendRestartTimes = [];
 let _backendLogStream = null;
 let _popupGraceUntil = 0;
+let _voiceActive = false;
 let _wakeReq = null;
 let _wakeReconnectTimer = null;
 let _pendingWake = false;
@@ -410,12 +411,12 @@ function createWindow() {
     }, 200);
   });
 
-  // Auto-hide when popup loses focus (with grace period after wake-word/show)
+  // Auto-hide when popup loses focus (never hide while listening/speaking after wake word)
   win.on('blur', () => {
-    if (Date.now() < _popupGraceUntil) return;
+    if (_voiceActive || Date.now() < _popupGraceUntil) return;
     if (isPopup && win && win.isVisible()) {
       setTimeout(() => {
-        if (Date.now() < _popupGraceUntil) return;
+        if (_voiceActive || Date.now() < _popupGraceUntil) return;
         if (isPopup && win && !win.isFocused()) win.hide();
       }, 180);
     }
@@ -522,7 +523,7 @@ function startWakeWordListener() {
 function setPopupMode() {
   if (!win || win.isDestroyed()) return;
   isPopup = true;
-  _popupGraceUntil = Date.now() + 950;
+  _popupGraceUntil = Date.now() + 1800;
   win.setAlwaysOnTop(true, 'pop-up-menu');
   win.setSkipTaskbar(true);
 
@@ -728,6 +729,7 @@ function registerIPC() {
   ipcMain.on('shell:full',   () => setFullMode());
   ipcMain.on('shell:hide',   () => { if (win) win.hide(); });
   ipcMain.on('win:minimize', () => { if (win) win.minimize(); });
+  ipcMain.on('voice:state',  (_event, active) => { _voiceActive = !!active; });
   // Open any URL in the system browser (used for OAuth)
   ipcMain.on('open:external', (_event, url) => {
     console.log('[IPC] Opening externally:', url);

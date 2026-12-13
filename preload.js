@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setFullMode:  () => ipcRenderer.send('shell:full'),
   hideWindow:   () => ipcRenderer.send('shell:hide'),
   minimizeWindow: () => ipcRenderer.send('win:minimize'),
+  setVoiceActive: (active) => ipcRenderer.send('voice:state', !!active),
 
   // ── Open a URL in the system default browser (Chrome, Edge, etc.) ──
   openExternal: (url) => ipcRenderer.send('open:external', url),

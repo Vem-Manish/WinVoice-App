@@ -2783,6 +2783,7 @@ function ptbMinimize(){
 }
 function ptbClose(){
   // Hide to tray — not quit
+  if(typeof isListening !== 'undefined' && isListening && typeof stopVoice === 'function') stopVoice();
   if(window.electronAPI) window.electronAPI.hideWindow();
   else try{ fetch('/shell/popup',{method:'POST'}); }catch{}
 }
@@ -3516,6 +3517,7 @@ async function startVoice(){
   if(isListening||_voiceDebounce) return;
   _voiceDebounce=true; setTimeout(()=>{_voiceDebounce=false;},400);
   isListening=true; voiceAbort=false; lsid++;
+  window.electronAPI?.setVoiceActive?.(true);
   const sid=lsid; setOrbState('listening'); toast('Listening.'); playSound('wake');
   try{
     const res = await fetch('/speech-to-text',{method:'POST'});
@@ -3530,10 +3532,11 @@ async function startVoice(){
   }catch(err){ if(sid===lsid) toast('Speech error — check mic or server','error'); }
   finally{
     stopWaveform();
+    window.electronAPI?.setVoiceActive?.(false);
     if(sid===lsid){ isListening=false; setOrbState('ready'); }
   }
 }
-async function stopVoice(){ if(!isListening) return; voiceAbort=true; lsid++; isListening=false; setOrbState('ready'); try{await fetch('/speech/stop',{method:'POST'});}catch{} }
+async function stopVoice(){ if(!isListening) return; voiceAbort=true; lsid++; isListening=false; window.electronAPI?.setVoiceActive?.(false); setOrbState('ready'); try{await fetch('/speech/stop',{method:'POST'});}catch{} }
 function toggleVoice(){ if(isListening) stopVoice(); else startVoice(); }
 
 /* ─── EXECUTE COMMAND ─── */
