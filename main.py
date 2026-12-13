@@ -138,15 +138,16 @@ async def lifespan(app_instance):
 
     loop.run_in_executor(None, _run_calibrate)
 
-    # 3. Start wake-word background listener (mic always-on in background)
+    # 3. Start wake-word background listener (respects saved wake_word_enabled setting)
     def _start_wake_word():
         try:
             calibrate_done.wait(timeout=3.5)
             time.sleep(0.2)
             import voice_auth
-            listener = voice_auth.WakeWordListener(on_wake=lambda: None)
-            listener.start()
-            print("[WakeWord] Background listener started — say 'Hey WinVoice'")
+            if voice_auth.start_background_listener():
+                print("[WakeWord] Background listener started — say 'Hey WinVoice'")
+            else:
+                print("[WakeWord] Wake word disabled in preferences — background listener off")
         except Exception as e:
             print(f"[WakeWord] Could not start listener: {e}")
 
@@ -697,8 +698,10 @@ async def get_preferences():
     prefs = _read_preferences()
     try:
         import voice_auth
+        prefs["wake_word_enabled"] = voice_auth.is_wake_word_enabled()
         prefs["voice_id_enabled"] = voice_auth.is_voice_id_enabled()
     except Exception:
+        prefs.setdefault("wake_word_enabled", True)
         prefs.setdefault("voice_id_enabled", False)
     resp = {"status": "success", "data": prefs}
     resp.update(prefs)
@@ -728,6 +731,10 @@ async def set_preferences(request: Request):
             pass
     if "tts_enabled" in payload:
         prefs["tts_enabled"] = bool(payload["tts_enabled"])
+    if "wake_word_enabled" in payload:
+        import voice_auth
+        voice_auth.set_wake_word_enabled(bool(payload["wake_word_enabled"]))
+        prefs["wake_word_enabled"] = voice_auth.is_wake_word_enabled()
     if "voice_id_enabled" in payload:
         import voice_auth
         want_vid = bool(payload["voice_id_enabled"])
@@ -2919,7 +2926,9 @@ async def voice_auth_status():
     return {
         "model_ready": voice_auth.is_model_ready(),
         "enrolled": voice_auth.is_enrolled(),
+        "wake_word_enabled": voice_auth.is_wake_word_enabled(),
         "voice_id_enabled": voice_auth.is_voice_id_enabled(),
+        "listener_active": voice_auth.is_listener_active(),
     }
 
 
@@ -2930,19 +2939,30 @@ async def voice_auth_toggle(request: Request):
         body = await request.json()
     except Exception:
         body = {}
-    enabled = bool(body.get("enabled", False))
-    if enabled and not voice_auth.is_enrolled():
+
+    if "wake_word_enabled" in body or "voice_id_enabled" in body:
+        want_wake = bool(body.get("wake_word_enabled", voice_auth.is_wake_word_enabled()))
+        want_vid  = bool(body.get("voice_id_enabled", False)) if want_wake else False
+    else:
+        want_vid  = bool(body.get("enabled", False))
+        want_wake = True
+
+    if want_wake and want_vid and not voice_auth.is_enrolled():
         return {
             "status": "needs_enrollment",
             "enrolled": False,
+            "wake_word_enabled": voice_auth.is_wake_word_enabled(),
             "voice_id_enabled": False,
-            "message": "Record 3 samples to enable Only activate to my voice (Beta).",
+            "message": "Record 3 samples to wake only when you say Hey WinVoice (Beta).",
         }
-    actual = voice_auth.set_voice_id_enabled(enabled)
+
+    actual_vid  = voice_auth.set_voice_id_enabled(want_vid)
+    actual_wake = voice_auth.set_wake_word_enabled(want_wake)
     return {
         "status": "success",
         "enrolled": voice_auth.is_enrolled(),
-        "voice_id_enabled": actual,
+        "wake_word_enabled": actual_wake,
+        "voice_id_enabled": actual_vid if actual_wake else False,
     }
 
 
@@ -2973,10 +2993,12 @@ async def voice_enroll_commit():
         success = await asyncio.to_thread(voice_auth.commit_enrollment)
         if success:
             voice_auth.set_voice_id_enabled(True)
+            voice_auth.set_wake_word_enabled(True)
             return {
                 "status": "success",
                 "message": "Voice profile saved!",
                 "enrolled": True,
+                "wake_word_enabled": True,
                 "voice_id_enabled": True,
             }
         return {"status": "error", "message": "Failed to save profile. Did you record samples?"}

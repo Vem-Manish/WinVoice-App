@@ -2265,7 +2265,7 @@ input[type="checkbox"], input[type="radio"] {
       <div style="font-size:0.74rem;color:var(--tm);font-weight:500;margin-top:3px">Activates whenever anyone says &quot;Hey WinVoice&quot;.</div>
     </div>
     <label class="switch" title="Wake when anyone says Hey WinVoice">
-      <input id="vwwAnyVoiceToggle" type="checkbox" checked onchange="toggleVoiceIdMode(!this.checked)"/>
+      <input id="vwwAnyVoiceToggle" type="checkbox" checked onchange="setWakeWordMode(this.checked, false)"/>
       <span class="slider round"></span>
     </label>
   </div>
@@ -2278,7 +2278,7 @@ input[type="checkbox"], input[type="radio"] {
       <div id="vwwMyVoiceSub" style="font-size:0.74rem;color:var(--tm);font-weight:500;margin-top:3px">Responds only to your enrolled voice. Toggle ON to set up Voice ID.</div>
     </div>
     <label class="switch" title="Wake only when I say Hey WinVoice (Beta)">
-      <input id="vwwMyVoiceToggle" type="checkbox" onchange="toggleVoiceIdMode(this.checked)"/>
+      <input id="vwwMyVoiceToggle" type="checkbox" onchange="setWakeWordMode(this.checked, this.checked)"/>
       <span class="slider round"></span>
     </label>
   </div>
@@ -3242,24 +3242,31 @@ async function checkWakeWordStatus(){
   try{
     const r = await fetch('/voice-auth/status').then(r=>r.json());
     const dot   = $('vwwDot'), title = $('vwwTitle'), sub = $('vwwSub'), badge = $('vwwBadge'), warn = $('vwwMissingWarn');
-    if(r.model_ready){
-      if(dot)  { dot.style.background='var(--gr)'; dot.style.boxShadow='0 0 8px var(--gr)'; }
-      if(title){ title.textContent = r.voice_id_enabled ? 'Active — Only My Voice ("Hey WinVoice")' : 'Active — Anyone ("Hey WinVoice")'; title.style.color='var(--gr)'; }
-      if(sub)  { sub.textContent = r.voice_id_enabled ? 'Listening for "Hey WinVoice" from your voice only' : 'Listening for "Hey WinVoice" from anyone'; }
-      if(badge){ badge.textContent = r.voice_id_enabled ? 'VOICE ID ON' : 'READY'; badge.style.color='var(--gr)'; badge.style.background='rgba(16,185,129,0.15)'; }
-      if(warn) { warn.style.display='none'; }
-    } else {
+    const wakeOn = r.wake_word_enabled !== false;
+    const vidOn  = !!(wakeOn && r.enrolled && r.voice_id_enabled);
+    if(!r.model_ready){
       if(dot)  { dot.style.background='var(--rd)'; dot.style.boxShadow='none'; }
       if(title){ title.textContent='Model file missing'; title.style.color='var(--rd)'; }
       if(sub)  { sub.textContent='hey_win_voice.onnx not found in project folder'; }
-      if(badge){ badge.textContent='OFFLINE'; badge.style.color='var(--rd)'; badge.style.background='rgba(239,68,68,0.1)'; }
+      if(badge){ badge.textContent='OFFLINE'; badge.style.color='var(--rd)'; badge.style.background='rgba(239,68,68,0.1)'; badge.style.borderColor='rgba(239,68,68,0.2)'; }
       if(warn) { warn.style.display='block'; }
+    } else if(!wakeOn){
+      if(dot)  { dot.style.background='rgba(161,161,170,0.45)'; dot.style.boxShadow='none'; }
+      if(title){ title.textContent='Off — Wake word disabled'; title.style.color='var(--tm)'; }
+      if(sub)  { sub.textContent='Not listening for "Hey WinVoice" in the background'; }
+      if(badge){ badge.textContent='OFF'; badge.style.color='var(--tm)'; badge.style.background='rgba(161,161,170,0.12)'; badge.style.borderColor='rgba(161,161,170,0.2)'; }
+      if(warn) { warn.style.display='none'; }
+    } else {
+      if(dot)  { dot.style.background='var(--gr)'; dot.style.boxShadow='0 0 8px var(--gr)'; }
+      if(title){ title.textContent = vidOn ? 'Active — Only My Voice ("Hey WinVoice")' : 'Active — Anyone ("Hey WinVoice")'; title.style.color='var(--gr)'; }
+      if(sub)  { sub.textContent = vidOn ? 'Listening for "Hey WinVoice" from your voice only' : 'Listening for "Hey WinVoice" from anyone'; }
+      if(badge){ badge.textContent = vidOn ? 'VOICE ID ON' : 'READY'; badge.style.color='var(--gr)'; badge.style.background='rgba(16,185,129,0.15)'; badge.style.borderColor='rgba(16,185,129,0.2)'; }
+      if(warn) { warn.style.display='none'; }
     }
 
-    const vidOn = !!(r.enrolled && r.voice_id_enabled);
     const tAny = $('vwwAnyVoiceToggle'), tMy = $('vwwMyVoiceToggle'), tPref = $('prefVoiceId');
-    if(tAny)  tAny.checked = !vidOn;
-    if(tMy)   tMy.checked  = vidOn;
+    if(tAny)  tAny.checked  = (wakeOn && !vidOn);
+    if(tMy)   tMy.checked   = vidOn;
     if(tPref) tPref.checked = vidOn;
 
     const mySub = $('vwwMyVoiceSub');
@@ -3285,35 +3292,44 @@ async function checkWakeWordStatus(){
   }catch(e){}
 }
 
-async function toggleVoiceIdMode(wantOn){
+async function setWakeWordMode(wakeOn, voiceIdOn){
   try{
     const res = await fetch('/voice-auth/toggle', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({enabled: !!wantOn}),
+      body: JSON.stringify({
+        wake_word_enabled: !!wakeOn,
+        voice_id_enabled: !!(wakeOn && voiceIdOn),
+      }),
     }).then(r=>r.json());
 
     if(res.status === 'needs_enrollment'){
-      if($('vwwAnyVoiceToggle')) $('vwwAnyVoiceToggle').checked = true;
-      if($('vwwMyVoiceToggle'))  $('vwwMyVoiceToggle').checked  = false;
-      if($('prefVoiceId'))       $('prefVoiceId').checked       = false;
+      await checkWakeWordStatus();
       toast('Record 3 quick samples to wake only for your voice (Beta)', 'info');
       openVoiceEnrolModal();
       return;
     }
     if(res.status === 'success'){
       await checkWakeWordStatus();
-      toast(res.voice_id_enabled
-        ? 'Voice ID ON — only your voice activates WinVoice'
-        : 'Voice ID OFF — activates on any "Hey WinVoice"');
+      if(!res.wake_word_enabled){
+        toast('Wake word disabled — "Hey WinVoice" is off');
+      } else if(res.voice_id_enabled){
+        toast('Voice ID ON — only your voice activates WinVoice');
+      } else {
+        toast('Wake word ON — activates when anyone says "Hey WinVoice"');
+      }
     } else {
       await checkWakeWordStatus();
-      toast(res.message || 'Could not update Voice ID mode', 'error');
+      toast(res.message || 'Could not update wake word setting', 'error');
     }
   }catch(e){
     await checkWakeWordStatus();
-    toast('Failed to update Voice ID setting', 'error');
+    toast('Failed to update wake word setting', 'error');
   }
+}
+
+async function toggleVoiceIdMode(wantOn){
+  return setWakeWordMode(true, !!wantOn);
 }
 
 async function deleteVoiceProfile(){
@@ -4135,10 +4151,11 @@ async function loadPreferences(){
   const ttsCb = $('prefTTS');
   if(ttsCb){ ttsCb.checked = ttsOn; }
 
-  const vidOn = !!d.data.voice_id_enabled;
+  const wakeOn = d.data.wake_word_enabled !== false;
+  const vidOn  = !!(wakeOn && d.data.voice_id_enabled);
   if($('prefVoiceId'))       $('prefVoiceId').checked       = vidOn;
   if($('vwwMyVoiceToggle'))  $('vwwMyVoiceToggle').checked  = vidOn;
-  if($('vwwAnyVoiceToggle')) $('vwwAnyVoiceToggle').checked = !vidOn;
+  if($('vwwAnyVoiceToggle')) $('vwwAnyVoiceToggle').checked = (wakeOn && !vidOn);
 
   const sel=$('prefContextLen');
   if(sel) sel.value=String(d.data.context_length||5);

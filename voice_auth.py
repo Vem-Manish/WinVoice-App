@@ -46,6 +46,8 @@ _enroll_buffer: list   = []
 _stt_capturing: bool   = False
 _stt_queue: "queue.Queue[bytes]" = queue.Queue(maxsize=400)
 _listener_active: bool = False
+_listener_instance     = None
+_listener_lock         = threading.Lock()
 
 # ── Lazy singletons ────────────────────────────────────────────────────
 _oww              = None
@@ -53,7 +55,8 @@ _oww_lock         = threading.Lock()
 _model_key        = None
 _profile_emb      = None
 _mel_fb_cache     = None
-_voice_id_enabled: "bool | None" = None
+_voice_id_enabled: "bool | None"  = None
+_wake_word_enabled: "bool | None" = None
 _PREFS_FILE       = BASE_DIR / "preferences.json"
 
 
@@ -203,18 +206,41 @@ def _load_profile():
 
 
 def _load_voice_id_pref():
-    global _voice_id_enabled
+    global _voice_id_enabled, _wake_word_enabled
     import json
     if _PREFS_FILE.exists():
         try:
             with open(_PREFS_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            if isinstance(data, dict) and "voice_id_enabled" in data:
-                _voice_id_enabled = bool(data["voice_id_enabled"])
-                return
+            if isinstance(data, dict):
+                _wake_word_enabled = bool(data.get("wake_word_enabled", True))
+                if "voice_id_enabled" in data:
+                    _voice_id_enabled = bool(data["voice_id_enabled"])
+                    return
         except Exception:
             pass
+    if _wake_word_enabled is None:
+        _wake_word_enabled = True
     _voice_id_enabled = PROFILE_FILE.exists()
+
+
+def _save_voice_prefs():
+    import json
+    try:
+        prefs = {}
+        if _PREFS_FILE.exists():
+            with open(_PREFS_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                prefs = raw
+        if _wake_word_enabled is not None:
+            prefs["wake_word_enabled"] = bool(_wake_word_enabled)
+        if _voice_id_enabled is not None:
+            prefs["voice_id_enabled"] = bool(_voice_id_enabled)
+        with open(_PREFS_FILE, "w", encoding="utf-8") as f:
+            json.dump(prefs, f, indent=2)
+    except Exception as e:
+        print(f"[VoiceAuth] Failed saving voice preferences: {e}")
 
 
 def _load_profile_deferred():
@@ -239,6 +265,55 @@ def is_enrolled() -> bool:
     return PROFILE_FILE.exists() and _profile_emb is not None
 
 
+def is_wake_word_enabled() -> bool:
+    if _wake_word_enabled is None:
+        _load_voice_id_pref()
+    return bool(_wake_word_enabled)
+
+
+def start_background_listener() -> bool:
+    """Start the background WakeWordListener if enabled and not already running."""
+    global _listener_instance
+    if not is_wake_word_enabled():
+        return False
+    with _listener_lock:
+        if _listener_instance is not None and _listener_instance._running and _listener_instance._thread.is_alive():
+            return True
+        listener = WakeWordListener(on_wake=lambda: None)
+        _listener_instance = listener
+        listener.start()
+        return True
+
+
+def stop_background_listener() -> None:
+    """Stop any active WakeWordListener and wait briefly for mic release."""
+    global _listener_instance
+    with _listener_lock:
+        inst = _listener_instance
+        _listener_instance = None
+    if inst is not None:
+        inst.stop()
+        try:
+            if inst._thread.is_alive() and inst._thread is not threading.current_thread():
+                inst._thread.join(timeout=1.5)
+        except Exception:
+            pass
+        print("[WakeWord] Background listener stopped.")
+
+
+def set_wake_word_enabled(enabled: bool) -> bool:
+    global _wake_word_enabled
+    _wake_word_enabled = bool(enabled)
+    _save_voice_prefs()
+    if _wake_word_enabled:
+        start_background_listener()
+        print("[WakeWord] Wake word system ENABLED")
+    else:
+        stop_background_listener()
+        print("[WakeWord] Wake word system DISABLED")
+    return _wake_word_enabled
+
+
 def is_voice_id_enabled() -> bool:
     if _voice_id_enabled is None:
         _load_voice_id_pref()
@@ -247,20 +322,8 @@ def is_voice_id_enabled() -> bool:
 
 def set_voice_id_enabled(enabled: bool) -> bool:
     global _voice_id_enabled
-    import json
     _voice_id_enabled = bool(enabled)
-    try:
-        prefs = {}
-        if _PREFS_FILE.exists():
-            with open(_PREFS_FILE, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-            if isinstance(raw, dict):
-                prefs = raw
-        prefs["voice_id_enabled"] = _voice_id_enabled
-        with open(_PREFS_FILE, "w", encoding="utf-8") as f:
-            json.dump(prefs, f, indent=2)
-    except Exception as e:
-        print(f"[VoiceAuth] Failed saving voice_id_enabled preference: {e}")
+    _save_voice_prefs()
     state_lbl = "ENABLED (Only My Voice)" if _voice_id_enabled else "DISABLED (Anyone: Hey WinVoice)"
     print(f"[VoiceAuth] Voice ID lock {state_lbl}")
     return _voice_id_enabled
@@ -298,17 +361,20 @@ def _record_direct_fallback(duration: float) -> bytes:
 def record_sample(duration: float = 3.0) -> bytes:
     """
     Captures an enrollment sample by piping data from the background PyAudio
-    listener thread, falling back to direct PyAudio capture if idle.
+    listener thread, or via direct PyAudio capture when wake-word is turned off.
     """
     global is_enrolling, _enroll_buffer
-    _enroll_buffer.clear()
-    is_enrolling = True
-    time.sleep(duration)
-    is_enrolling = False
-
-    pcm = b"".join(_enroll_buffer)
-    if not pcm:
+    if _listener_active:
+        _enroll_buffer.clear()
+        is_enrolling = True
+        time.sleep(duration)
+        is_enrolling = False
+        pcm = b"".join(_enroll_buffer)
+        if not pcm:
+            pcm = _record_direct_fallback(duration)
+    else:
         pcm = _record_direct_fallback(duration)
+
     if not pcm:
         raise Exception("Failed to capture audio. Is a microphone connected?")
 
@@ -425,6 +491,8 @@ class WakeWordListener:
         self._thread = threading.Thread(target=self._run, daemon=True, name="WakeWordListener")
 
     def start(self):
+        global _listener_instance
+        _listener_instance = self
         self._running = True
         self._thread.start()
 
@@ -438,6 +506,7 @@ class WakeWordListener:
         oww, model_key, err = _get_oww()
         if err:
             print(f"[WakeWord] Cannot start: {err}")
+            self._running = False
             return
 
         RING_CHUNKS = int((RATE * 1.8) / CHUNK)
@@ -451,7 +520,7 @@ class WakeWordListener:
 
         print(f"[WakeWord] Listening for '{WAKE_WORD}'… (threshold={WAKE_THRESHOLD}, cum={WAKE_CUMULATIVE_MIN})")
 
-        while self._running:
+        while self._running and is_wake_word_enabled():
             pa = pyaudio.PyAudio()
             stream = None
             try:
