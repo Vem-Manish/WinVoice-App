@@ -2261,14 +2261,24 @@ input[type="checkbox"], input[type="radio"] {
 <div id="vwwProfileSection" style="margin-top:16px">
   <div class="conn-row" style="margin-bottom:10px;padding:14px 16px;">
     <div style="flex:1;min-width:0;padding-right:12px">
+      <div style="font-size:0.88rem;font-weight:700;color:var(--t)">Wake when anyone says &quot;Hey WinVoice&quot;</div>
+      <div style="font-size:0.74rem;color:var(--tm);font-weight:500;margin-top:3px">Activates whenever anyone says &quot;Hey WinVoice&quot;.</div>
+    </div>
+    <label class="switch" title="Wake when anyone says Hey WinVoice">
+      <input id="vwwAnyVoiceToggle" type="checkbox" checked onchange="toggleVoiceIdMode(!this.checked)"/>
+      <span class="slider round"></span>
+    </label>
+  </div>
+  <div class="conn-row" style="margin-bottom:10px;padding:14px 16px;">
+    <div style="flex:1;min-width:0;padding-right:12px">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <span id="vwwModeTitle" style="font-size:0.88rem;font-weight:700;color:var(--t)">Activate when "Hey WinVoice" is heard</span>
+        <span style="font-size:0.88rem;font-weight:700;color:var(--t)">Wake only when I say &quot;Hey WinVoice&quot;</span>
         <span style="font-size:0.64rem;font-weight:800;letter-spacing:0.6px;padding:2px 6px;border-radius:5px;background:rgba(245,158,11,0.12);color:var(--ac);border:1px solid rgba(245,158,11,0.28);text-transform:uppercase">Beta</span>
       </div>
-      <div id="vwwModeSub" style="font-size:0.74rem;color:var(--tm);font-weight:500;margin-top:3px">Anyone saying "Hey WinVoice" activates WinVoice. Toggle on for Only My Voice.</div>
+      <div id="vwwMyVoiceSub" style="font-size:0.74rem;color:var(--tm);font-weight:500;margin-top:3px">Responds only to your enrolled voice. Toggle ON to set up Voice ID.</div>
     </div>
-    <label class="switch" title="Toggle Only activate to my voice (Beta)">
-      <input id="vwwVoiceIdToggle" type="checkbox" onchange="toggleVoiceIdMode(this.checked)"/>
+    <label class="switch" title="Wake only when I say Hey WinVoice (Beta)">
+      <input id="vwwMyVoiceToggle" type="checkbox" onchange="toggleVoiceIdMode(this.checked)"/>
       <span class="slider round"></span>
     </label>
   </div>
@@ -2282,7 +2292,7 @@ input[type="checkbox"], input[type="radio"] {
 <div class="dpanel" id="dp3">
 <div class="panel">
 <div class="conn-row">
-<div class="conn-l"><i class="fas fa-fingerprint" style="color:var(--ac);width:14px"></i>Only activate to my voice <span style="font-size:0.64rem;font-weight:800;letter-spacing:0.5px;padding:2px 6px;border-radius:5px;background:rgba(245,158,11,0.12);color:var(--ac);border:1px solid rgba(245,158,11,0.28);margin-left:4px;text-transform:uppercase">Beta</span></div>
+<div class="conn-l"><i class="fas fa-fingerprint" style="color:var(--ac);width:14px"></i>Wake only for my voice <span style="font-size:0.64rem;font-weight:800;letter-spacing:0.5px;padding:2px 6px;border-radius:5px;background:rgba(245,158,11,0.12);color:var(--ac);border:1px solid rgba(245,158,11,0.28);margin-left:4px;text-transform:uppercase">Beta</span></div>
 <label class="switch" style="margin:0 4px">
 <input id="prefVoiceId" onchange="toggleVoiceIdMode(this.checked)" type="checkbox"/>
 <span class="slider round"></span>
@@ -3234,8 +3244,8 @@ async function checkWakeWordStatus(){
     const dot   = $('vwwDot'), title = $('vwwTitle'), sub = $('vwwSub'), badge = $('vwwBadge'), warn = $('vwwMissingWarn');
     if(r.model_ready){
       if(dot)  { dot.style.background='var(--gr)'; dot.style.boxShadow='0 0 8px var(--gr)'; }
-      if(title){ title.textContent = r.voice_id_enabled ? 'Active — Only My Voice ("Hey WinVoice")' : 'Active — Say "Hey WinVoice"'; title.style.color='var(--gr)'; }
-      if(sub)  { sub.textContent = r.voice_id_enabled ? 'Voice ID active — verifies your voice before waking' : 'Responds whenever "Hey WinVoice" is heard'; }
+      if(title){ title.textContent = r.voice_id_enabled ? 'Active — Only My Voice ("Hey WinVoice")' : 'Active — Anyone ("Hey WinVoice")'; title.style.color='var(--gr)'; }
+      if(sub)  { sub.textContent = r.voice_id_enabled ? 'Listening for "Hey WinVoice" from your voice only' : 'Listening for "Hey WinVoice" from anyone'; }
       if(badge){ badge.textContent = r.voice_id_enabled ? 'VOICE ID ON' : 'READY'; badge.style.color='var(--gr)'; badge.style.background='rgba(16,185,129,0.15)'; }
       if(warn) { warn.style.display='none'; }
     } else {
@@ -3247,22 +3257,19 @@ async function checkWakeWordStatus(){
     }
 
     const vidOn = !!(r.enrolled && r.voice_id_enabled);
-    const tProfile = $('vwwVoiceIdToggle'), tPref = $('prefVoiceId');
-    if(tProfile) tProfile.checked = vidOn;
-    if(tPref)    tPref.checked = vidOn;
+    const tAny = $('vwwAnyVoiceToggle'), tMy = $('vwwMyVoiceToggle'), tPref = $('prefVoiceId');
+    if(tAny)  tAny.checked = !vidOn;
+    if(tMy)   tMy.checked  = vidOn;
+    if(tPref) tPref.checked = vidOn;
 
-    const mTitle = $('vwwModeTitle'), mSub = $('vwwModeSub');
-    if(mTitle){
-      mTitle.textContent = vidOn ? 'Only activate to my voice' : 'Activate when "Hey WinVoice" is heard';
-      mTitle.style.color = vidOn ? 'var(--ac)' : 'var(--t)';
-    }
-    if(mSub){
+    const mySub = $('vwwMyVoiceSub');
+    if(mySub){
       if(vidOn){
-        mSub.textContent = 'Voice ID lock is ON — verifies your voice print on "Hey WinVoice".';
+        mySub.textContent = 'Active — verifies your voice print before waking.';
       } else if(r.enrolled){
-        mSub.textContent = 'Voice print saved (paused). Responds to anyone saying "Hey WinVoice".';
+        mySub.textContent = 'Voice ID saved — toggle ON to wake only for your voice.';
       } else {
-        mSub.textContent = 'Anyone saying "Hey WinVoice" wakes WinVoice. Toggle ON to enroll your voice.';
+        mySub.textContent = 'Responds only to your enrolled voice. Toggle ON to set up Voice ID.';
       }
     }
 
@@ -3287,9 +3294,10 @@ async function toggleVoiceIdMode(wantOn){
     }).then(r=>r.json());
 
     if(res.status === 'needs_enrollment'){
-      if($('vwwVoiceIdToggle')) $('vwwVoiceIdToggle').checked = false;
-      if($('prefVoiceId')) $('prefVoiceId').checked = false;
-      toast('Record 3 quick samples to enable Only My Voice (Beta)', 'info');
+      if($('vwwAnyVoiceToggle')) $('vwwAnyVoiceToggle').checked = true;
+      if($('vwwMyVoiceToggle'))  $('vwwMyVoiceToggle').checked  = false;
+      if($('prefVoiceId'))       $('prefVoiceId').checked       = false;
+      toast('Record 3 quick samples to wake only for your voice (Beta)', 'info');
       openVoiceEnrolModal();
       return;
     }
@@ -4128,8 +4136,9 @@ async function loadPreferences(){
   if(ttsCb){ ttsCb.checked = ttsOn; }
 
   const vidOn = !!d.data.voice_id_enabled;
-  if($('prefVoiceId')) $('prefVoiceId').checked = vidOn;
-  if($('vwwVoiceIdToggle')) $('vwwVoiceIdToggle').checked = vidOn;
+  if($('prefVoiceId'))       $('prefVoiceId').checked       = vidOn;
+  if($('vwwMyVoiceToggle'))  $('vwwMyVoiceToggle').checked  = vidOn;
+  if($('vwwAnyVoiceToggle')) $('vwwAnyVoiceToggle').checked = !vidOn;
 
   const sel=$('prefContextLen');
   if(sel) sel.value=String(d.data.context_length||5);
